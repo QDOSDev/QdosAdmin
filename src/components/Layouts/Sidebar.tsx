@@ -102,6 +102,15 @@ const Sidebar = () => {
                                             </li>
 
                                             <li className="nav-item">
+                                                <NavLink to="/qdos/shops" className="group" onClick={() => toggleMenu('')}>
+                                                    <div className="flex items-center">
+                                                        <Inventory className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
+                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Shops')}</span>
+                                                    </div>
+                                                </NavLink>
+                                            </li>
+
+                                            <li className="nav-item">
                                                 <NavLink to="/qdos/coupons" className="group" onClick={() => toggleMenu('')}>
                                                     <div className="flex items-center">
                                                         <HRM className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { message } from 'antd';
+import Swal from 'sweetalert2';
 import Tableempty from '../../Tableempty';
-import { getAdminPayments, getAdminRefunds, retryPilotRefund, PaymentRecordStatus } from '../../../services/qdosApi';
+import { getAdminPayments, getAdminRefunds, retryPilotRefund, refundPartnerTopup, PaymentRecordStatus, PaymentFlowFilter } from '../../../services/qdosApi';
 
 const PAGE_SIZE = 20;
 
@@ -20,7 +21,18 @@ const REFUND_STATUS: Record<string, { label: string; cls: string }> = {
     PENDING: { label: 'Pending', cls: 'bg-yellow-50 text-yellow-700' },
 };
 
-const TYPE_LABEL: Record<string, string> = { ORDER: 'Food order', PILOT_BOOKING: 'Hire a Pilot' };
+const TYPE_LABEL: Record<string, string> = { ORDER: 'Food order', PILOT_BOOKING: 'Hire a Pilot', WALLET_TOPUP: 'Wallet top-up', WALLET_RECHARGE: 'Plan (old app)' };
+
+// [value, label, indented under a group]
+const FLOW_OPTIONS: [PaymentFlowFilter | '', string, boolean][] = [
+    ['', 'Everyone', false],
+    ['CUSTOMER', 'Customers — food & pilot', false],
+    ['ORDER', 'Food orders', true],
+    ['PILOT_BOOKING', 'Hire a Pilot', true],
+    ['PARTNER', 'Partners — wallet & plans', false],
+    ['WALLET_TOPUP', 'Wallet top-ups', true],
+    ['WALLET_RECHARGE', 'Plans (old app)', true],
+];
 
 const inr = (n?: number) => `₹${(n || 0).toLocaleString('en-IN')}`;
 const dt = (d?: string | null) => (d ? new Date(d).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
@@ -51,7 +63,7 @@ export default function PaymentsRefunds() {
     const [tab, setTab] = useState<'payments' | 'refunds'>('payments');
     const [search, setSearch] = useState('');
     const [debounced, setDebounced] = useState('');
-    const [type, setType] = useState<'' | 'ORDER' | 'PILOT_BOOKING'>('');
+    const [type, setType] = useState<PaymentFlowFilter | ''>('');
     const [status, setStatus] = useState('');
     const [page, setPage] = useState(1);
     const [rows, setRows] = useState<any[]>([]);
@@ -59,6 +71,7 @@ export default function PaymentsRefunds() {
     const [summary, setSummary] = useState<any>({});
     const [loading, setLoading] = useState(true);
     const [retrying, setRetrying] = useState<string | null>(null);
+    const [refunding, setRefunding] = useState<string | null>(null);
 
     useEffect(() => {
         const t = setTimeout(() => setDebounced(search.trim()), 350);
@@ -106,6 +119,29 @@ export default function PaymentsRefunds() {
         setRetrying(null);
     };
 
+    const refundTopup = async (p: any) => {
+        const res = await Swal.fire({
+            title: `Refund ₹${p.amount} top-up?`,
+            html: `<div style="text-align:left;font-size:14px">${p.user?.name || p.user?.phone || 'The partner'} gets <b>₹${p.amount}</b> back to their bank/UPI (5-7 days), and the same amount is <b>taken out of their Qdos wallet</b>. If their wallet has less than that (already spent on a plan), it won't go through.</div>`,
+            input: 'text',
+            inputPlaceholder: 'Reason (optional, shown to the partner)',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Refund',
+            confirmButtonColor: '#dc2626',
+        });
+        if (!res.isConfirmed) return;
+        setRefunding(p._id);
+        try {
+            const r = await refundPartnerTopup(p._id, res.value || undefined);
+            message.success(`Refunded ₹${p.amount}.${r?.data?.balance != null ? ` Wallet balance now ₹${r.data.balance}.` : ''}`);
+            load();
+        } catch (error: any) {
+            message.error(error?.response?.data?.message || 'Refund failed.', 6);
+        }
+        setRefunding(null);
+    };
+
     const cards =
         tab === 'payments'
             ? [
@@ -123,7 +159,9 @@ export default function PaymentsRefunds() {
         <div className="panel">
             <div className="mb-4">
                 <h2 className="text-lg font-semibold">Payments &amp; Refunds</h2>
-                <p className="text-sm text-gray-500 mt-1">Customers' online payments for food orders and Hire a Pilot. Customers see the same data in the app under Manage Payments and Your Refunds.</p>
+                <p className="text-sm text-gray-500 mt-1">
+                    Customers' online payments (food orders, Hire a Pilot) and partners' payments to Qdos (wallet top-ups, plans). Both apps show the same data under Manage Payments and Your Refunds.
+                </p>
             </div>
 
             <div className="inline-flex rounded-md border border-gray-300 overflow-hidden mb-4">
@@ -160,10 +198,12 @@ export default function PaymentsRefunds() {
                     onChange={(e) => setSearch(e.target.value)}
                     data-testid="pr-search"
                 />
-                <select className="border border-gray-300 rounded-md text-sm py-1.5" value={type} onChange={(e) => setType(e.target.value as any)}>
-                    <option value="">Food orders &amp; pilot</option>
-                    <option value="ORDER">Food orders</option>
-                    <option value="PILOT_BOOKING">Hire a Pilot</option>
+                <select className="border border-gray-300 rounded-md text-sm py-1.5" value={type} onChange={(e) => setType(e.target.value as PaymentFlowFilter | '')} data-testid="pr-type">
+                    {FLOW_OPTIONS.map(([k, l, indent]) => (
+                        <option key={k || 'all'} value={k}>
+                            {indent ? `\u00a0\u00a0\u00a0${l}` : l}
+                        </option>
+                    ))}
                 </select>
                 <select className="border border-gray-300 rounded-md text-sm py-1.5" value={status} onChange={(e) => setStatus(e.target.value)} data-testid="pr-status">
                     <option value="">All statuses</option>
@@ -180,7 +220,7 @@ export default function PaymentsRefunds() {
                     <thead>
                         <tr className="border-b bg-gray-50">
                             <th className="px-4 py-3 text-left">For</th>
-                            <th className="px-4 py-3 text-left">Customer</th>
+                            <th className="px-4 py-3 text-left">Who</th>
                             <th className="px-4 py-3 text-left">Amount</th>
                             <th className="px-4 py-3 text-left">Status</th>
                             {tab === 'payments' ? (
@@ -188,6 +228,7 @@ export default function PaymentsRefunds() {
                                     <th className="px-4 py-3 text-left">Method</th>
                                     <th className="px-4 py-3 text-left">Razorpay</th>
                                     <th className="px-4 py-3 text-left">Date</th>
+                                    <th className="px-4 py-3 text-left">Action</th>
                                 </>
                             ) : (
                                 <>
@@ -202,13 +243,13 @@ export default function PaymentsRefunds() {
                         {loading ? (
                             [...Array(4)].map((_, i) => (
                                 <tr key={i} className="border-b">
-                                    <td colSpan={7} className="px-4 py-3">
+                                    <td colSpan={8} className="px-4 py-3">
                                         <div className="h-5 rounded bg-gray-200 animate-pulse" />
                                     </td>
                                 </tr>
                             ))
                         ) : rows.length === 0 ? (
-                            <Tableempty length={7} />
+                            <Tableempty length={8} />
                         ) : (
                             rows.map((r) => (
                                 <tr key={r._id} className="border-b last:border-b-0" data-testid={`pr-row-${r.referenceNo || r._id}`}>
@@ -217,7 +258,10 @@ export default function PaymentsRefunds() {
                                         <div className="text-xs text-gray-500">{r.title || TYPE_LABEL[r.type]}</div>
                                     </td>
                                     <td className="px-4 py-3">
-                                        <div>{r.user?.name || '—'}</div>
+                                        <div className="flex items-center gap-1.5">
+                                            {r.user?.role === 'partner' && <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-50 text-purple-700">PARTNER</span>}
+                                            <span>{r.user?.name || '—'}</span>
+                                        </div>
                                         <div className="text-xs text-gray-500">{r.user?.phone}</div>
                                     </td>
                                     <td className="px-4 py-3">
@@ -233,7 +277,19 @@ export default function PaymentsRefunds() {
                                         <>
                                             <td className="px-4 py-3">{r.method || '—'}</td>
                                             <td className="px-4 py-3 text-xs text-gray-500">{r.razorpayPaymentId || r.razorpayOrderId || '—'}</td>
-                                            <td className="px-4 py-3 text-xs">{dt(r.paidAt || r.createdAt)}</td>
+                                            <td className="px-4 py-3 text-xs">
+                                                {dt(r.paidAt || r.createdAt)}
+                                                {r.type === 'WALLET_TOPUP' && r.status === 'SUCCESS' && <div className={r.walletCredited ? 'text-green-600' : 'text-orange-600'}>{r.walletCredited ? 'Added to wallet' : 'Not added to wallet'}</div>}
+                                            </td>
+                                            <td className="px-4 py-3">
+                                                {r.refundable ? (
+                                                    <button className="px-3 py-1 rounded-md border border-red-300 text-red-600 text-xs whitespace-nowrap" disabled={refunding === r._id} onClick={() => refundTopup(r)} data-testid="pr-refund">
+                                                        {refunding === r._id ? 'Refunding…' : 'Refund'}
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-gray-300">—</span>
+                                                )}
+                                            </td>
                                         </>
                                     ) : (
                                         <>

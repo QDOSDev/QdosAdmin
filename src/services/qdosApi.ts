@@ -510,11 +510,17 @@ export const markSupportRead = (ticketId: string) => apiClient.post(`/admin/supp
 // ---- Payments & Refunds (customer online payments: food orders + Hire a Pilot) ----
 export type PaymentRecordStatus = 'CREATED' | 'PENDING' | 'SUCCESS' | 'FAILED' | 'CANCELLED' | 'REFUNDED';
 
-export const getAdminPayments = (params: { status?: PaymentRecordStatus; paymentFor?: 'ORDER' | 'PILOT_BOOKING'; search?: string; page?: number; limit?: number } = {}) =>
+// CUSTOMER / PARTNER = the whole group
+export type PaymentFlowFilter = 'CUSTOMER' | 'PARTNER' | 'ORDER' | 'PILOT_BOOKING' | 'WALLET_TOPUP' | 'WALLET_RECHARGE';
+
+export const getAdminPayments = (params: { status?: PaymentRecordStatus; paymentFor?: PaymentFlowFilter; search?: string; page?: number; limit?: number } = {}) =>
     apiClient.get('/admin/payments', { params }).then((r) => r.data);
 
-export const getAdminRefunds = (params: { status?: 'REFUNDED' | 'FAILED' | 'PENDING'; type?: 'ORDER' | 'PILOT_BOOKING'; search?: string; page?: number; limit?: number } = {}) =>
+export const getAdminRefunds = (params: { status?: 'REFUNDED' | 'FAILED' | 'PENDING'; type?: PaymentFlowFilter; search?: string; page?: number; limit?: number } = {}) =>
     apiClient.get('/admin/refunds', { params }).then((r) => r.data);
+
+// full refund of a partner's wallet top-up — takes it back out of their wallet, then Razorpay refunds it
+export const refundPartnerTopup = (paymentId: string, reason?: string) => apiClient.post(`/admin/payments/${paymentId}/refund`, { reason }).then((r) => r.data);
 
 // ---- Notifications (announcements / offers to the apps) ----
 export interface BroadcastPayload {
@@ -554,3 +560,25 @@ export interface GeneralInfoContent {
 export const getGeneralInfo = () => apiClient.get('/admin/general-info').then((r) => r.data);
 
 export const updateGeneralInfo = (payload: Partial<GeneralInfoContent>) => apiClient.put('/admin/general-info', payload).then((r) => r.data);
+
+// ---- Shops (shopkeeper partner service — same approval flow as restaurants) ----
+export type ShopStatus = 'pending' | 'approved' | 'rejected' | 'inactive';
+export const SHOP_CATEGORIES = ['GROCERY', 'PHARMACY', 'ELECTRONICS', 'FASHION', 'STATIONERY', 'HARDWARE', 'GENERAL_STORE', 'OTHER'] as const;
+
+export const getShops = (params: { status?: ShopStatus; category?: string; isBlocked?: boolean; search?: string; page?: number; limit?: number } = {}) =>
+    apiClient.get('/admin/shops', { params }).then((r) => r.data);
+
+export const getShopById = (shopId: string) => apiClient.get(`/admin/shops/${shopId}`).then((r) => r.data);
+
+// rejected needs a rejectionReason — the shopkeeper sees it and can resubmit
+export const updateShopStatus = (shopId: string, status: ShopStatus, rejectionReason?: string) =>
+    apiClient.patch(`/admin/shops/${shopId}/status`, { status, rejectionReason }).then((r) => r.data);
+
+export const editShop = (shopId: string, payload: Record<string, any>) => apiClient.patch(`/admin/shops/${shopId}`, payload).then((r) => r.data);
+
+export const blockShop = (shopId: string, reason?: string) => apiClient.patch(`/admin/shops/${shopId}/block`, { reason }).then((r) => r.data);
+
+export const unblockShop = (shopId: string) => apiClient.patch(`/admin/shops/${shopId}/unblock`).then((r) => r.data);
+
+export const setShopCommission = (shopId: string, type: 'PERCENTAGE' | 'FIXED', value: number) =>
+    apiClient.patch(`/admin/shops/${shopId}/commission`, { type, value }).then((r) => r.data);
