@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { message } from 'antd';
+import { useSearchParams } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { Modal, ModalContent, ModalHeader, ModalBody, useDisclosure } from '@nextui-org/react';
 import Tableempty from '../../Tableempty';
@@ -26,6 +27,14 @@ export default function OrderList() {
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [forSomeoneElse, setForSomeoneElse] = useState(false);
+    // ?type=FOOD (Restaurant section) or ?type=GROCERY (Shop section) locks the list to one service
+    const [searchParams] = useSearchParams();
+    const typeParam = searchParams.get('type');
+    const lockedType: '' | 'FOOD' | 'GROCERY' = typeParam === 'FOOD' || typeParam === 'GROCERY' ? typeParam : '';
+    const [orderType, setOrderType] = useState<'' | 'FOOD' | 'GROCERY'>(lockedType);
+    useEffect(() => {
+        setOrderType(lockedType);
+    }, [lockedType]);
     const [stats, setStats] = useState<{ totalOrders: number; byStatus: Record<string, number>; revenue?: any }>({ totalOrders: 0, byStatus: {} });
 
     const detailModal = useDisclosure();
@@ -52,6 +61,7 @@ export default function OrderList() {
                 endDate: endDate || undefined,
                 search: debouncedSearch || undefined,
                 forSomeoneElse: forSomeoneElse || undefined,
+                orderType: orderType || undefined,
                 page,
                 limit: 10,
             });
@@ -72,7 +82,7 @@ export default function OrderList() {
     useEffect(() => {
         fetchList(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [statusFilter, startDate, endDate, debouncedSearch, forSomeoneElse]);
+    }, [statusFilter, startDate, endDate, debouncedSearch, forSomeoneElse, orderType]);
 
     useEffect(() => {
         fetchStats();
@@ -116,7 +126,7 @@ export default function OrderList() {
     return (
         <div className="panel">
             <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold">Orders</h2>
+                <h2 className="text-lg font-semibold">{lockedType === 'FOOD' ? 'Restaurant Orders' : lockedType === 'GROCERY' ? 'Shop Orders' : 'Orders'}</h2>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
@@ -181,6 +191,13 @@ export default function OrderList() {
                     onChange={(e) => setSearch(e.target.value)}
                     data-testid="order-search"
                 />
+                {!lockedType && (
+                    <select className="border border-gray-300 rounded-md px-3 py-2" value={orderType} onChange={(e) => setOrderType(e.target.value as any)} data-testid="order-type">
+                        <option value="">Food &amp; grocery</option>
+                        <option value="FOOD">Food</option>
+                        <option value="GROCERY">Grocery</option>
+                    </select>
+                )}
                 <label className="flex items-center gap-2 text-sm cursor-pointer">
                     <input type="checkbox" checked={forSomeoneElse} onChange={(e) => setForSomeoneElse(e.target.checked)} data-testid="order-someone-else" />
                     For someone else only
@@ -192,7 +209,7 @@ export default function OrderList() {
                     <thead>
                         <tr className="border-b bg-gray-50">
                             <th className="px-4 py-3 text-left">Order #</th>
-                            <th className="px-4 py-3 text-left">Restaurant</th>
+                            <th className="px-4 py-3 text-left">From</th>
                             <th className="px-4 py-3 text-left">Deliver To</th>
                             <th className="px-4 py-3 text-left">Rider</th>
                             <th className="px-4 py-3 text-left">Total</th>
@@ -216,7 +233,16 @@ export default function OrderList() {
                             list.map((o: any) => (
                                 <tr key={o._id} className="border-b last:border-b-0 hover:shadow-sm" data-testid={`order-row-${o.orderNumber}`}>
                                     <td className="px-4 py-3 font-medium">{o.orderNumber}</td>
-                                    <td className="px-4 py-3">{o.restaurantId?.restaurantName || '-'}</td>
+                                    <td className="px-4 py-3">
+                                        {o.shopId ? (
+                                            <>
+                                                <span className="px-1.5 py-0.5 mr-1 rounded text-[10px] font-semibold bg-green-50 text-green-700">GROCERY</span>
+                                                {o.shopId?.shopName || '-'}
+                                            </>
+                                        ) : (
+                                            o.restaurantId?.restaurantName || '-'
+                                        )}
+                                    </td>
                                     <td className="px-4 py-3">
                                         <div>{o.address?.receiverName || o.userId?.name || '-'}</div>
                                         <div className="text-xs text-gray-500">{o.address?.receiverPhone || o.userId?.phone || ''}</div>
@@ -298,7 +324,7 @@ export default function OrderList() {
                                         <div className="grid grid-cols-2 gap-2 border-t pt-2">
                                             <div>
                                                 <div className="text-gray-500">Restaurant</div>
-                                                <div>{activeOrder.restaurantId?.restaurantName || '-'}</div>
+                                                <div>{activeOrder.shopId ? `${activeOrder.shopId.shopName || '-'} (grocery shop)` : activeOrder.restaurantId?.restaurantName || '-'}</div>
                                             </div>
                                             <div>
                                                 <div className="text-gray-500">Rider</div>

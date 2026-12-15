@@ -5,6 +5,8 @@ import { Modal, ModalContent, ModalHeader, ModalBody, useDisclosure } from '@nex
 import Edit from '../../../../public/assets/APSIcon/Edit';
 import ViewIcon from '../../../../public/assets/APSIcon/View';
 import Tableempty from '../../Tableempty';
+import LocationMap from '../../../components/LocationMap';
+import TimePicker from '../../../components/TimePicker';
 import { getRestaurants, getRestaurantById, updateRestaurantStatus, blockRestaurant, unblockRestaurant, editRestaurant, setRestaurantCommission } from '../../../services/qdosApi';
 
 const STATUS_OPTIONS = ['pending', 'approved', 'rejected', 'inactive'];
@@ -330,6 +332,17 @@ export default function RestaurantList() {
 
                                     <div className="border-t pt-3">
                                         <div className="font-medium text-sm mb-2">Location</div>
+                                        <div className="mb-4">
+                                            <LocationMap
+                                                kind="restaurant"
+                                                title={editForm.restaurantName}
+                                                address={editForm.address}
+                                                lat={editForm.lat}
+                                                lng={editForm.lng}
+                                                onChange={(lat, lng) => setEditForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }))}
+                                                onAddress={(address) => setEditForm((prev) => ({ ...prev, address }))}
+                                            />
+                                        </div>
                                         <div className="grid grid-cols-2 gap-4">
                                             <div className="input-field col-span-2">
                                                 <label>Address</label>
@@ -390,21 +403,11 @@ export default function RestaurantList() {
                                         <div className="grid grid-cols-2 gap-4">
                                             <div className="input-field">
                                                 <label>Opening Time</label>
-                                                <input
-                                                    className="w-full border border-gray-300 rounded-md"
-                                                    placeholder="e.g. 10:00 AM"
-                                                    value={editForm.openingTime}
-                                                    onChange={(e) => setEditForm({ ...editForm, openingTime: e.target.value })}
-                                                />
+                                                <TimePicker value={editForm.openingTime} onChange={(v) => setEditForm((prev) => ({ ...prev, openingTime: v }))} />
                                             </div>
                                             <div className="input-field">
                                                 <label>Closing Time</label>
-                                                <input
-                                                    className="w-full border border-gray-300 rounded-md"
-                                                    placeholder="e.g. 10:00 PM"
-                                                    value={editForm.closingTime}
-                                                    onChange={(e) => setEditForm({ ...editForm, closingTime: e.target.value })}
-                                                />
+                                                <TimePicker value={editForm.closingTime} onChange={(v) => setEditForm((prev) => ({ ...prev, closingTime: v }))} />
                                             </div>
                                         </div>
                                         <div className="input-field flex items-center gap-2 mt-3">
@@ -506,6 +509,15 @@ export default function RestaurantList() {
                                             <Field
                                                 label="Coordinates"
                                                 value={activeRestaurant?.location?.coordinates ? activeRestaurant.location.coordinates.join(', ') : undefined}
+                                            />
+                                        </div>
+                                        <div className="mt-3">
+                                            <LocationMap
+                                                kind="restaurant"
+                                                title={activeRestaurant?.restaurantName}
+                                                address={activeRestaurant?.location?.address}
+                                                lat={activeRestaurant?.location?.coordinates?.[1]}
+                                                lng={activeRestaurant?.location?.coordinates?.[0]}
                                             />
                                         </div>
                                     </div>

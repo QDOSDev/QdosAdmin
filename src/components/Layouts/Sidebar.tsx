@@ -17,9 +17,110 @@ import CRMPermissionIcon from '../../../public/assets/sidebar/CRMPermissions';
 import Reports from '../../../public/assets/sidebar/Reports';
 import Managesite from '../../../public/assets/sidebar/Managesite';
 import QdosSettingIcon from '../../../public/assets/sidebar/setting';
+type MenuItem = { to: string; label: string; Icon: any };
+
+// Admin navigation, one section per Qdos service (as in the backend):
+// Restaurant, Shop, Ride, Parcel, Hire a Pilot — then shared admin areas.
+// Orders / rides are one backend list each, filtered by ?type= (orderType / bookingType).
+const ADMIN_MENU: { title: string; Icon: any; items: MenuItem[] }[] = [
+    {
+        title: 'Restaurant',
+        Icon: Inventory,
+        items: [
+            { to: '/qdos/restaurants', label: 'Restaurants', Icon: Inventory },
+            { to: '/qdos/orders?type=FOOD', label: 'Restaurant Orders', Icon: Timeprocessing },
+        ],
+    },
+    {
+        title: 'Shop',
+        Icon: Managesite,
+        items: [
+            { to: '/qdos/shops', label: 'Shops', Icon: Inventory },
+            { to: '/qdos/grocery-categories', label: 'Grocery Categories', Icon: Inventory },
+            { to: '/qdos/orders?type=GROCERY', label: 'Shop Orders', Icon: Timeprocessing },
+        ],
+    },
+    {
+        title: 'Ride',
+        Icon: Timeprocessing,
+        items: [
+            { to: '/qdos/rides?type=PASSENGER', label: 'Rides', Icon: Timeprocessing },
+            { to: '/qdos/ride-fares', label: 'Ride Fares', Icon: Schedule },
+        ],
+    },
+    {
+        title: 'Parcel',
+        Icon: Schedule,
+        items: [
+            { to: '/qdos/rides?type=PARCEL', label: 'Parcels', Icon: Timeprocessing },
+            { to: '/qdos/parcel-pricing', label: 'Parcel Pricing', Icon: Schedule },
+        ],
+    },
+    {
+        title: 'Hire a Pilot',
+        Icon: HRM,
+        items: [
+            { to: '/qdos/pilot-bookings', label: 'Pilot Bookings', Icon: Reports },
+            { to: '/qdos/pilot-live', label: 'Pilot Live', Icon: Managesite },
+            { to: '/qdos/pilot-approvals', label: 'Pilot Approvals', Icon: Managesite },
+            { to: '/qdos/pilot-pricing', label: 'Pilot Pricing', Icon: Schedule },
+        ],
+    },
+    {
+        title: 'Riders',
+        Icon: Managesite,
+        items: [
+            { to: '/qdos/riders', label: 'Riders', Icon: Managesite },
+            { to: '/qdos/rider-plans', label: 'Rider Plans', Icon: Timeprocessing },
+            { to: '/qdos/payouts', label: 'Rider Payouts', Icon: Reports },
+        ],
+    },
+    {
+        title: 'Customers',
+        Icon: CRMPermissionIcon,
+        items: [
+            { to: '/qdos/users', label: 'Users', Icon: Reports },
+            { to: '/qdos/support', label: 'Help & Support', Icon: CRMPermissionIcon },
+            { to: '/qdos/notifications', label: 'Notifications', Icon: Schedule },
+        ],
+    },
+    {
+        title: 'Finance & Marketing',
+        Icon: Reports,
+        items: [
+            { to: '/qdos/payments', label: 'Payments & Refunds', Icon: Reports },
+            { to: '/qdos/wallet', label: 'Platform Wallet', Icon: CRMPermissionIcon },
+            { to: '/qdos/coupons', label: 'Coupons', Icon: HRM },
+            { to: '/qdos/advertisements', label: 'Banners & Ads', Icon: Reports },
+        ],
+    },
+    {
+        title: 'Platform',
+        Icon: QdosSettingIcon,
+        items: [
+            { to: '/qdos/locations', label: 'Locations', Icon: Managesite },
+            { to: '/qdos/delivery-surge', label: 'Surge Pricing', Icon: Reports },
+            { to: '/qdos/general-info', label: 'General Info', Icon: Managesite },
+            { to: '/qdos/settings', label: 'Platform Settings', Icon: QdosSettingIcon },
+            { to: '/qdos/admins', label: 'Admins', Icon: Manageservices },
+        ],
+    },
+];
+
+// A link is active only when both its path and its ?type= match the current URL,
+// so "Restaurant Orders" and "Shop Orders" don't light up together.
+const isItemActive = (to: string, pathname: string, search: string) => {
+    const [path, query = ''] = to.split('?');
+    if (!(pathname === path || pathname.startsWith(path + '/'))) return false;
+    const want = new URLSearchParams(query).get('type');
+    return (new URLSearchParams(search).get('type') || null) === want;
+};
+
 const Sidebar = () => {
     const [currentMenu, setCurrentMenu] = useState<string>('');
     const [errorSubMenu, setErrorSubMenu] = useState(false);
+    // one admin section open at a time (accordion)
+    const [openSection, setOpenSection] = useState<string>('');
     const userRole = localStorage.getItem('userRole');
 
     const themeConfig = useSelector((state: IRootState) => state.themeConfig);
@@ -53,6 +154,12 @@ const Sidebar = () => {
             }
         }
     }, []);
+
+    // auto-expand the section that contains the current page
+    useEffect(() => {
+        const match = ADMIN_MENU.find((sec) => sec.items.some((i) => isItemActive(i.to, location.pathname, location.search)));
+        if (match) setOpenSection(match.title);
+    }, [location.pathname, location.search]);
 
     useEffect(() => {
         if (window.innerWidth < 1024 && themeConfig.sidebar) {
@@ -90,234 +197,44 @@ const Sidebar = () => {
                                         </NavLink>
                                     </li>
 
-                                    {userRole === 'admin' && (
-                                        <>
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/restaurants" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Inventory className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Restaurants')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
+                                    {userRole === 'admin' &&
+                                        ADMIN_MENU.map((section) => {
+                                            const isOpen = openSection === section.title;
+                                            const hasActive = section.items.some((i) => isItemActive(i.to, location.pathname, location.search));
+                                            const SectionIcon = section.Icon;
+                                            return (
+                                                <li key={section.title} className="menu nav-item">
+                                                    <button
+                                                        type="button"
+                                                        className={`${hasActive ? 'active' : ''} group w-full flex items-center justify-between`}
+                                                        onClick={() => setOpenSection((old) => (old === section.title ? '' : section.title))}
+                                                    >
+                                                        <div className="flex items-center">
+                                                            <SectionIcon className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
+                                                            <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t(section.title)}</span>
+                                                        </div>
+                                                        <div className={`transition-transform duration-300 ${isOpen ? '' : 'rtl:rotate-90 -rotate-90'}`}>
+                                                            <Down className="IconCaretDown" />
+                                                        </div>
+                                                    </button>
 
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/shops" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Inventory className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Shops')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/coupons" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <HRM className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Coupons')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/ride-fares" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Schedule className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Ride Fares')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/locations" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Managesite className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Locations')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/delivery-surge" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Reports className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Surge Pricing')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/parcel-pricing" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Schedule className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Parcel Pricing')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/pilot-approvals" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Managesite className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Pilot Approvals')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/pilot-pricing" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Schedule className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Pilot Pricing')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/pilot-live" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Managesite className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Pilot Live')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/pilot-bookings" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Reports className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Pilot Bookings')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/payments" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Reports className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Payments & Refunds')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/notifications" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Schedule className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Notifications')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/general-info" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Managesite className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('General Info')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/support" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <CRMPermissionIcon className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Help & Support')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/advertisements" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Reports className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Banners & Ads')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/rider-plans" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Timeprocessing className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Rider Plans')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/wallet" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <CRMPermissionIcon className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Platform Wallet')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/payouts" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Reports className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Rider Payouts')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/settings" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <QdosSettingIcon className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Platform Settings')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/orders" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Timeprocessing className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Orders')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/rides" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Timeprocessing className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Rides & Parcels')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/users" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Reports className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Users')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/riders" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Managesite className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Riders')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-
-                                            <li className="nav-item">
-                                                <NavLink to="/qdos/admins" className="group" onClick={() => toggleMenu('')}>
-                                                    <div className="flex items-center">
-                                                        <Manageservices className="group-hover:shrink-0" />
-                                                        <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t('Admins')}</span>
-                                                    </div>
-                                                </NavLink>
-                                            </li>
-                                        </>
-                                    )}
+                                                    <AnimateHeight duration={300} height={isOpen ? 'auto' : 0}>
+                                                        <ul className="ltr:ml-4 rtl:mr-4 ltr:pl-2 rtl:pr-2 ltr:border-l rtl:border-r border-white/10 my-1">
+                                                            {section.items.map(({ to, label, Icon }) => (
+                                                                <li key={to} className="nav-item">
+                                                                    <NavLink to={to} className={() => `group ${isItemActive(to, location.pathname, location.search) ? 'active' : ''}`}>
+                                                                        <div className="flex items-center">
+                                                                            <Icon className="group-hover:!text-[#A1AEC0] shrink-0 text-[#A1AEC0]" />
+                                                                            <span className="ltr:pl-3 rtl:pr-3 sidebartext">{t(label)}</span>
+                                                                        </div>
+                                                                    </NavLink>
+                                                                </li>
+                                                            ))}
+                                                        </ul>
+                                                    </AnimateHeight>
+                                                </li>
+                                            );
+                                        })}
 
                                     {/* <li className="menu nav-item">
                                             <button type="button" className={`${currentMenu === 'Manage Site' ? 'active' : ''} nav-link group w-full`} onClick={() => toggleMenu('Manage Site')}>

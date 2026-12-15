@@ -6,6 +6,7 @@ const Login = lazy(() => import('../pages/Auth/Login'));
 
 const RestaurantList = lazy(() => import('../pages/Qdos/Restaurants/RestaurantList'));
 const ShopList = lazy(() => import('../pages/Qdos/Shops/ShopList'));
+const GroceryCategories = lazy(() => import('../pages/Qdos/Grocery/GroceryCategories'));
 const CouponList = lazy(() => import('../pages/Qdos/Coupons/CouponList'));
 const RideFareList = lazy(() => import('../pages/Qdos/RideFares/RideFareList'));
 const ParcelPricingList = lazy(() => import('../pages/Qdos/ParcelPricing/ParcelPricingList'));
@@ -41,6 +42,15 @@ const routes = [
         element: (
             <ProtectedRoute allowedRoles={['admin']}>
                 <Index />
+            </ProtectedRoute>
+        ),
+        layout: 'default',
+    },
+    {
+        path: '/qdos/grocery-categories',
+        element: (
+            <ProtectedRoute allowedRoles={['admin']}>
+                <GroceryCategories />
             </ProtectedRoute>
         ),
         layout: 'default',

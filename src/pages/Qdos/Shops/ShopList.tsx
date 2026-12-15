@@ -5,6 +5,8 @@ import { Modal, ModalContent, ModalHeader, ModalBody, useDisclosure } from '@nex
 import Edit from '../../../../public/assets/APSIcon/Edit';
 import ViewIcon from '../../../../public/assets/APSIcon/View';
 import Tableempty from '../../Tableempty';
+import LocationMap from '../../../components/LocationMap';
+import TimePicker from '../../../components/TimePicker';
 import { getShops, getShopById, updateShopStatus, blockShop, unblockShop, editShop, setShopCommission, ShopStatus, SHOP_CATEGORIES } from '../../../services/qdosApi';
 
 const STATUS_TABS: (ShopStatus | '')[] = ['', 'pending', 'approved', 'rejected', 'inactive'];
@@ -34,6 +36,8 @@ const emptyEditForm = {
     openingTime: '',
     closingTime: '',
     isSameTiming: true,
+    minOrderValue: '',
+    freeDeliveryAbove: '',
 };
 
 export default function ShopList() {
@@ -189,6 +193,8 @@ export default function ShopList() {
             openingTime: shop.openingTime || '',
             closingTime: shop.closingTime || '',
             isSameTiming: shop.isSameTiming ?? true,
+            minOrderValue: shop.minOrderValue ? String(shop.minOrderValue) : '',
+            freeDeliveryAbove: shop.freeDeliveryAbove != null ? String(shop.freeDeliveryAbove) : '',
         });
         editModal.onOpen();
     };
@@ -217,6 +223,8 @@ export default function ShopList() {
                 openingTime: editForm.openingTime,
                 closingTime: editForm.closingTime,
                 isSameTiming: editForm.isSameTiming,
+                minOrderValue: editForm.minOrderValue === '' ? 0 : Number(editForm.minOrderValue),
+                freeDeliveryAbove: editForm.freeDeliveryAbove === '' ? null : Number(editForm.freeDeliveryAbove),
             };
             if (editForm.lat !== '' && editForm.lng !== '') {
                 payload.location = { coordinates: [Number(editForm.lng), Number(editForm.lat)], address: editForm.address, landmark: editForm.landmark };
@@ -411,6 +419,17 @@ export default function ShopList() {
                                     </div>
                                     <div className="border-t pt-3">
                                         <div className="font-medium text-sm mb-2">Location</div>
+                                        <div className="mb-4">
+                                            <LocationMap
+                                                kind="shop"
+                                                title={editForm.shopName}
+                                                address={editForm.address}
+                                                lat={editForm.lat}
+                                                lng={editForm.lng}
+                                                onChange={(lat, lng) => setEditForm((prev) => ({ ...prev, lat: String(lat), lng: String(lng) }))}
+                                                onAddress={(address) => setEditForm((prev) => ({ ...prev, address }))}
+                                            />
+                                        </div>
                                         <div className="grid grid-cols-2 gap-4">
                                             <div className="input-field col-span-2">
                                                 <label>Address</label>
@@ -447,11 +466,11 @@ export default function ShopList() {
                                         <div className="grid grid-cols-2 gap-4">
                                             <div className="input-field">
                                                 <label>Opening Time</label>
-                                                <input className="w-full border border-gray-300 rounded-md" placeholder="e.g. 09:00 AM" value={editForm.openingTime} onChange={(e) => setEditForm({ ...editForm, openingTime: e.target.value })} />
+                                                <TimePicker padHour value={editForm.openingTime} onChange={(v) => setEditForm((prev) => ({ ...prev, openingTime: v }))} />
                                             </div>
                                             <div className="input-field">
                                                 <label>Closing Time</label>
-                                                <input className="w-full border border-gray-300 rounded-md" placeholder="e.g. 09:00 PM" value={editForm.closingTime} onChange={(e) => setEditForm({ ...editForm, closingTime: e.target.value })} />
+                                                <TimePicker padHour value={editForm.closingTime} onChange={(v) => setEditForm((prev) => ({ ...prev, closingTime: v }))} />
                                             </div>
                                         </div>
                                         <div className="input-field flex items-center gap-2 mt-3">
@@ -459,11 +478,41 @@ export default function ShopList() {
                                             <label>Same timing every operating day</label>
                                         </div>
                                     </div>
+                                    <div className="border-t pt-3">
+                                        <div className="font-medium text-sm mb-1">Customer ordering</div>
+                                        <p className="text-xs text-gray-500 mb-2">Shown on the shop card in the customer app.</p>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div className="input-field">
+                                                <label>Minimum order (₹)</label>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    className="w-full border border-gray-300 rounded-md"
+                                                    placeholder="0 = no minimum"
+                                                    value={editForm.minOrderValue}
+                                                    onChange={(e) => setEditForm({ ...editForm, minOrderValue: e.target.value })}
+                                                    data-testid="shop-min-order"
+                                                />
+                                            </div>
+                                            <div className="input-field">
+                                                <label>Free delivery above (₹)</label>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    className="w-full border border-gray-300 rounded-md"
+                                                    placeholder="Empty = never free"
+                                                    value={editForm.freeDeliveryAbove}
+                                                    onChange={(e) => setEditForm({ ...editForm, freeDeliveryAbove: e.target.value })}
+                                                    data-testid="shop-free-delivery"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
                                     <div className="flex justify-start gap-2 mt-2">
                                         <button type="button" className="Close-btn" onClick={onClose}>
                                             Cancel
                                         </button>
-                                        <button disabled={isSubmitting} className="submit-btn" type="submit">
+                                        <button disabled={isSubmitting} className="submit-btn" type="submit" data-testid="shop-edit-save">
                                             {isSubmitting ? 'Wait...' : 'Save'}
                                         </button>
                                     </div>
@@ -523,6 +572,7 @@ export default function ShopList() {
                                     {active?.status === 'rejected' && active?.rejectionReason && (
                                         <div className="rounded-md bg-red-50 border border-red-200 text-red-700 px-3 py-2">Rejected: {active.rejectionReason}</div>
                                     )}
+                                    {active?.coverImage?.url && <img src={active.coverImage.url} alt="Shop cover" className="w-full h-40 object-cover rounded-lg border border-gray-200" />}
                                     <div>
                                         <div className="font-medium mb-1">Basic Info</div>
                                         <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-gray-600">
@@ -535,6 +585,8 @@ export default function ShopList() {
                                             <Field label="Blocked" value={active?.isBlocked ? 'Yes' : 'No'} />
                                             <Field label="Applied" value={active?.createdAt ? new Date(active.createdAt).toLocaleString() : undefined} />
                                             <Field label="Last reviewed" value={active?.reviewedAt ? new Date(active.reviewedAt).toLocaleString() : undefined} />
+                                            <Field label="Minimum order" value={active?.minOrderValue ? `₹${active.minOrderValue}` : 'None'} />
+                                            <Field label="Free delivery above" value={active?.freeDeliveryAbove != null ? `₹${active.freeDeliveryAbove}` : 'Never'} />
                                         </div>
                                     </div>
                                     <div className="border-t pt-3">
@@ -544,6 +596,15 @@ export default function ShopList() {
                                             <Field label="Landmark" value={active?.location?.landmark} />
                                             <Field label="Coordinates" value={active?.location?.coordinates?.join(', ')} />
                                         </div>
+                                        <div className="mt-3">
+                                            <LocationMap
+                                                kind="shop"
+                                                title={active?.shopName}
+                                                address={active?.location?.address}
+                                                lat={active?.location?.coordinates?.[1]}
+                                                lng={active?.location?.coordinates?.[0]}
+                                            />
+                                        </div>
                                     </div>
                                     <div className="border-t pt-3">
                                         <div className="font-medium mb-1">Operating Hours</div>
@@ -551,6 +612,7 @@ export default function ShopList() {
                                             <Field label="Days" value={active?.operatingDays?.join(', ')} />
                                             <Field label="Opening" value={active?.openingTime} />
                                             <Field label="Closing" value={active?.closingTime} />
+                                            <Field label="Same timing daily" value={active?.isSameTiming ? 'Yes' : 'No'} />
                                         </div>
                                     </div>
                                     <div className="border-t pt-3">

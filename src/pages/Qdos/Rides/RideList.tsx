@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { message } from 'antd';
+import { useSearchParams } from 'react-router-dom';
 import { Modal, ModalContent, ModalHeader, ModalBody, useDisclosure } from '@nextui-org/react';
 import Tableempty from '../../Tableempty';
 import ChatViewerModal from '../../ChatViewerModal';
@@ -49,7 +50,14 @@ export default function RideList() {
     const [totalPages, setTotalPages] = useState(1);
 
     const [status, setStatus] = useState('');
-    const [bookingType, setBookingType] = useState('');
+    // ?type=PASSENGER (Ride section) or ?type=PARCEL (Parcel section) locks the list to one service
+    const [searchParams] = useSearchParams();
+    const typeParam = searchParams.get('type');
+    const lockedType = typeParam === 'PASSENGER' || typeParam === 'PARCEL' ? typeParam : '';
+    const [bookingType, setBookingType] = useState(lockedType);
+    useEffect(() => {
+        setBookingType(lockedType);
+    }, [lockedType]);
     const [vehicleType, setVehicleType] = useState('');
     const [forSomeoneElse, setForSomeoneElse] = useState(false);
     const [search, setSearch] = useState('');
@@ -116,7 +124,7 @@ export default function RideList() {
     return (
         <div className="panel">
             <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold">Rides &amp; Parcels</h2>
+                <h2 className="text-lg font-semibold">{lockedType === 'PASSENGER' ? 'Rides' : lockedType === 'PARCEL' ? 'Parcels' : 'Rides & Parcels'}</h2>
             </div>
 
             <div className="flex flex-wrap gap-2 mb-4">
@@ -157,11 +165,13 @@ export default function RideList() {
             )}
 
             <div className="flex flex-wrap items-center gap-3 mb-4">
-                <select className="border border-gray-300 rounded-md px-3 py-2" value={bookingType} onChange={(e) => setBookingType(e.target.value)} data-testid="ride-type">
-                    <option value="">Cab + Parcel</option>
-                    <option value="PASSENGER">Cab rides</option>
-                    <option value="PARCEL">Parcels</option>
-                </select>
+                {!lockedType && (
+                    <select className="border border-gray-300 rounded-md px-3 py-2" value={bookingType} onChange={(e) => setBookingType(e.target.value)} data-testid="ride-type">
+                        <option value="">Cab + Parcel</option>
+                        <option value="PASSENGER">Cab rides</option>
+                        <option value="PARCEL">Parcels</option>
+                    </select>
+                )}
                 <select className="border border-gray-300 rounded-md px-3 py-2" value={vehicleType} onChange={(e) => setVehicleType(e.target.value)}>
                     <option value="">All vehicles</option>
                     {VEHICLES.map((v) => (

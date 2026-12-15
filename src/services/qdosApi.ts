@@ -63,6 +63,9 @@ export interface OrderListParams {
     forSomeoneElse?: boolean;
     // order number, or receiver / customer name or phone
     search?: string;
+    // FOOD (restaurant) or GROCERY (shop) orders
+    orderType?: 'FOOD' | 'GROCERY';
+    shopId?: string;
     page?: number;
     limit?: number;
 }
@@ -115,6 +118,19 @@ export const getUserById = (userId: string) => apiClient.get(`/admin/users/${use
 export const blockUser = (userId: string, reason?: string) => apiClient.patch(`/admin/users/${userId}/block`, { reason }).then((r) => r.data);
 
 export const unblockUser = (userId: string) => apiClient.patch(`/admin/users/${userId}/unblock`).then((r) => r.data);
+
+// ── Address lookup for the map (backend proxies Google Geocoding) ──
+export interface GeocodeResult {
+    address: string;
+    lat: number;
+    lng: number;
+    city: string | null;
+}
+
+export const geocodeSearch = (q: string): Promise<GeocodeResult[]> => apiClient.get('/admin/geocode/search', { params: { q } }).then((r) => r.data?.data || []);
+
+export const geocodeReverse = (lat: number, lng: number): Promise<GeocodeResult | null> =>
+    apiClient.get('/admin/geocode/reverse', { params: { lat, lng } }).then((r) => r.data?.data || null);
 
 // ---- Riders (admin management) ----
 
@@ -218,7 +234,32 @@ export const setCityRideBan = (cityId: string, banned: boolean, reason?: string)
 
 export const getPlatformSettings = () => apiClient.get('/admin/settings').then((r) => r.data);
 
-export const updatePlatformSettings = (payload: { gstPercentage?: number; onlinePaymentFeePercentage?: number }) => apiClient.patch('/admin/settings', payload).then((r) => r.data);
+export const updatePlatformSettings = (payload: {
+    gstPercentage?: number;
+    onlinePaymentFeePercentage?: number;
+    // grocery (shop) orders
+    groceryDeliveryBaseFee?: number;
+    groceryDeliveryBaseKm?: number;
+    groceryDeliveryPerKm?: number;
+    groceryHandlingFee?: number;
+    // service radius (km)
+    restaurantRadiusKm?: number;
+    shopRadiusKm?: number;
+    rideRiderSearchRadiusKm?: number;
+    deliveryRiderSearchRadiusKm?: number;
+    // long-distance delivery (by road)
+    normalDeliveryKm?: number;
+    longDistanceFlatFee?: number;
+    longDistancePerKm?: number;
+    shopNormalDeliveryKm?: number;
+    shopLongDistanceFlatFee?: number;
+    shopLongDistancePerKm?: number;
+    // delivery time limit (road distance + traffic)
+    deliveryTimeCheckEnabled?: boolean;
+    maxDeliveryMinutes?: number;
+    foodPrepMinutes?: number;
+    tooFarDisplay?: 'hide' | 'show';
+}) => apiClient.patch('/admin/settings', payload).then((r) => r.data);
 
 // ---- Parcel pricing ----
 // A flat surcharge per parcel weight bucket, added on top of the normal
@@ -582,3 +623,30 @@ export const unblockShop = (shopId: string) => apiClient.patch(`/admin/shops/${s
 
 export const setShopCommission = (shopId: string, type: 'PERCENTAGE' | 'FIXED', value: number) =>
     apiClient.patch(`/admin/shops/${shopId}/commission`, { type, value }).then((r) => r.data);
+
+// ---- Grocery categories ("Shop by Category" tiles on the customer's Grocery home) ----
+export interface GroceryCategory {
+    _id: string;
+    name: string;
+    image: { url: string; public_id: string };
+    displayOrder: number;
+    isActive: boolean;
+    productCount?: number;
+}
+
+export const getGroceryCategories = () => apiClient.get('/admin/grocery-categories').then((r) => r.data);
+
+const groceryForm = (fields: { name?: string; displayOrder?: number | string; isActive?: boolean }, image?: File | null) => {
+    const form = new FormData();
+    Object.entries(fields).forEach(([k, v]) => v !== undefined && v !== '' && form.append(k, String(v)));
+    if (image) form.append('image', image);
+    return form;
+};
+
+export const createGroceryCategory = (fields: { name: string; displayOrder?: number | string; isActive?: boolean }, image: File) =>
+    apiClient.post('/admin/grocery-categories', groceryForm(fields, image), { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data);
+
+export const updateGroceryCategory = (id: string, fields: { name?: string; displayOrder?: number | string; isActive?: boolean }, image?: File | null) =>
+    apiClient.patch(`/admin/grocery-categories/${id}`, groceryForm(fields, image), { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data);
+
+export const deleteGroceryCategory = (id: string) => apiClient.delete(`/admin/grocery-categories/${id}`).then((r) => r.data);
