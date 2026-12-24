@@ -228,6 +228,31 @@ export const deleteCity = (cityId: string) => apiClient.delete(`/admin/cities/${
 
 export const setCityRideBan = (cityId: string, banned: boolean, reason?: string) => apiClient.patch(`/admin/cities/${cityId}/ride-ban`, { banned, reason }).then((r) => r.data);
 
+// ---- Service blocks + state-wide pricing (all-India control) ----
+// true = BLOCKED. A reason is required whenever something is blocked (customers see it).
+export interface ServiceBlocks {
+    food?: boolean;
+    shop?: boolean;
+    rides?: boolean;
+    reason?: string;
+}
+
+export const setStateBlocks = (stateId: string, payload: ServiceBlocks) => apiClient.patch(`/admin/states/${stateId}/blocks`, payload).then((r) => r.data);
+
+export const setCityBlocks = (cityId: string, payload: ServiceBlocks) => apiClient.patch(`/admin/cities/${cityId}/blocks`, payload).then((r) => r.data);
+
+// state-wide per-km delivery rates (null = back to global). City rate → state rate → global.
+export interface StatePricing {
+    baseDeliveryFee?: number | null;
+    baseDeliveryKm?: number | null;
+    perKmDeliveryFee?: number | null;
+    shopBaseFee?: number | null;
+    shopBaseKm?: number | null;
+    shopPerKm?: number | null;
+}
+
+export const setStatePricing = (stateId: string, payload: StatePricing) => apiClient.patch(`/admin/states/${stateId}/pricing`, payload).then((r) => r.data);
+
 // ---- Platform settings ----
 // Single settings document (GST rate today) that feeds every food order's
 // pricing.tax at checkout (services/user/pricing.service.js on the backend).
@@ -287,8 +312,13 @@ export interface DeliverySurgeSettings {
     _id?: string;
     enabled: boolean;
     baseDeliveryFee: number;
-    riderBaseFare: number;
-    riderPerKmRate: number;
+    // per-km food delivery: baseDeliveryFee covers the first baseDeliveryKm,
+    // then perKmDeliveryFee per started km. The rider earns this fee.
+    baseDeliveryKm?: number;
+    perKmDeliveryFee?: number;
+    // no longer used (rider now earns the delivery fee) — still returned
+    riderBaseFare?: number;
+    riderPerKmRate?: number;
     rollingWindowMinutes: number;
     riderFreshnessMinutes: number;
     updateIntervalSeconds: number;
@@ -308,6 +338,12 @@ export const updateDeliverySurgeSettings = (payload: Partial<DeliverySurgeSettin
 export interface CitySurgeOverride {
     enabled?: boolean | null;
     baseDeliveryFee?: number | null;
+    // per-km delivery pricing for this city (null = global)
+    baseDeliveryKm?: number | null;
+    perKmDeliveryFee?: number | null;
+    shopBaseFee?: number | null;
+    shopBaseKm?: number | null;
+    shopPerKm?: number | null;
     maxMultiplier?: number | null;
     maxAdditionalFee?: number | null;
     minDemandForSurge?: number | null;
@@ -324,7 +360,9 @@ export const getDeliverySurgeStatus = () => apiClient.get('/admin/delivery-surge
 // parcel draw from separate rider pools even for the same vehicle type.
 export const getDeliveryRideSurgeStatus = () => apiClient.get('/admin/delivery-surge/ride-status').then((r) => r.data);
 
-export const previewDeliveryFee = (lat: number, lng: number) => apiClient.post('/admin/delivery-surge/preview', { lat, lng }).then((r) => r.data);
+// distanceKm (optional): road km to the customer, to preview the per-km fee
+export const previewDeliveryFee = (lat: number, lng: number, distanceKm?: number | null) =>
+    apiClient.post('/admin/delivery-surge/preview', { lat, lng, ...(distanceKm != null && { distanceKm }) }).then((r) => r.data);
 
 export const getDeliverySurgeAudit = (params: { page?: number; limit?: number } = {}) =>
     apiClient.get('/admin/delivery-surge/audit', { params }).then((r) => r.data);

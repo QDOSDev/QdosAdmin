@@ -99,7 +99,7 @@ const ADMIN_MENU: { title: string; Icon: any; items: MenuItem[] }[] = [
         Icon: QdosSettingIcon,
         items: [
             { to: '/qdos/locations', label: 'Locations', Icon: Managesite },
-            { to: '/qdos/delivery-surge', label: 'Surge Pricing', Icon: Reports },
+            { to: '/qdos/delivery-surge', label: 'Delivery Pricing & Surge', Icon: Reports },
             { to: '/qdos/general-info', label: 'General Info', Icon: Managesite },
             { to: '/qdos/settings', label: 'Platform Settings', Icon: QdosSettingIcon },
             { to: '/qdos/admins', label: 'Admins', Icon: Manageservices },

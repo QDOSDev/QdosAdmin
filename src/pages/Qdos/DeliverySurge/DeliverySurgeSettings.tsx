@@ -10,13 +10,30 @@ import {
     getCities,
     getCityById,
     updateCitySurgeOverride,
+    getStates,
+    setStatePricing,
     DeliverySurgeSettings as SettingsType,
     CitySurgeOverride,
+    StatePricing,
 } from '../../../services/qdosApi';
+
+const emptyStatePricing: StatePricing = {
+    baseDeliveryFee: null,
+    baseDeliveryKm: null,
+    perKmDeliveryFee: null,
+    shopBaseFee: null,
+    shopBaseKm: null,
+    shopPerKm: null,
+};
 
 const emptyOverride: CitySurgeOverride = {
     enabled: null,
     baseDeliveryFee: null,
+    baseDeliveryKm: null,
+    perKmDeliveryFee: null,
+    shopBaseFee: null,
+    shopBaseKm: null,
+    shopPerKm: null,
     maxMultiplier: null,
     maxAdditionalFee: null,
     minDemandForSurge: null,
@@ -25,8 +42,8 @@ const emptyOverride: CitySurgeOverride = {
 const emptySettings: SettingsType = {
     enabled: true,
     baseDeliveryFee: 20,
-    riderBaseFare: 30,
-    riderPerKmRate: 10,
+    baseDeliveryKm: 0,
+    perKmDeliveryFee: 0,
     rollingWindowMinutes: 15,
     riderFreshnessMinutes: 10,
     updateIntervalSeconds: 120,
@@ -42,6 +59,33 @@ const emptySettings: SettingsType = {
     stabilityPeriodMinutes: 5,
     quoteValiditySeconds: 180,
 };
+
+// same formula as the backend: base fee for the first baseKm (road km),
+// then perKm for each started km after it (before surge)
+const feeFor = (base: number, baseKm: number, perKm: number, km: number) => Math.round((base || 0) + Math.max(0, Math.ceil(km - (baseKm || 0))) * (perKm || 0));
+
+// "3 km → ₹36 · 5 km → ₹52 · 8 km → ₹76"
+const FeeExamples = ({ base, baseKm, perKm }: { base: number; baseKm: number; perKm: number }) => (
+    <p className="text-xs text-gray-500 mt-1">
+        Example: {[3, 5, 8].map((km) => `${km} km → ₹${feeFor(base, baseKm, perKm, km)}`).join(' · ')} (before surge / long-distance fee). The rider earns this amount.
+    </p>
+);
+
+// a nullable number input: blank = inherit global
+const OptNum = ({ label, value, onChange, step, hint }: { label: string; value: number | null | undefined; onChange: (v: number | null) => void; step?: string; hint?: string }) => (
+    <div className="input-field">
+        <label>{label}</label>
+        <input
+            type="number"
+            min={0}
+            step={step}
+            placeholder={hint || 'Inherit global'}
+            className="w-full border border-gray-300 rounded-md"
+            value={value ?? ''}
+            onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
+        />
+    </div>
+);
 
 export default function DeliverySurgeSettings() {
     const [settings, setSettings] = useState<SettingsType>(emptySettings);
@@ -64,11 +108,48 @@ export default function DeliverySurgeSettings() {
 
     const [previewLat, setPreviewLat] = useState('');
     const [previewLng, setPreviewLng] = useState('');
+    const [previewKm, setPreviewKm] = useState('');
     const [previewResult, setPreviewResult] = useState<any>(null);
     const [previewLoading, setPreviewLoading] = useState(false);
 
     const [audit, setAudit] = useState<any[]>([]);
     const [auditLoading, setAuditLoading] = useState(true);
+
+    // ---- state-wide pricing ----
+    const [states, setStates] = useState<any[]>([]);
+    const [pricingStateId, setPricingStateId] = useState('');
+    const [statePricing, setStatePricingForm] = useState<StatePricing>(emptyStatePricing);
+    const [statePricingSaving, setStatePricingSaving] = useState(false);
+
+    const fetchStates = async () => {
+        try {
+            const res = await getStates();
+            setStates(res?.data || []);
+        } catch {
+            // non-critical — the state panel just stays empty
+        }
+    };
+
+    const pickPricingState = (stateId: string) => {
+        setPricingStateId(stateId);
+        const s = states.find((x) => x._id === stateId);
+        setStatePricingForm({ ...emptyStatePricing, ...(s?.pricing || {}) });
+    };
+
+    const handleSaveStatePricing = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!pricingStateId) return;
+        setStatePricingSaving(true);
+        try {
+            const res = await setStatePricing(pricingStateId, statePricing);
+            const updated = res?.data;
+            if (updated) setStates((prev) => prev.map((s) => (s._id === updated._id ? updated : s)));
+            message.success(`Pricing saved for ${updated?.name || 'the state'}.`);
+        } catch (error: any) {
+            message.error(error?.response?.data?.message || 'Failed to save state pricing.');
+        }
+        setStatePricingSaving(false);
+    };
 
     const fetchSettings = async () => {
         setLoading(true);
@@ -119,6 +200,7 @@ export default function DeliverySurgeSettings() {
         fetchStatus();
         fetchRideStatus();
         fetchAudit();
+        fetchStates();
     }, []);
 
     const handleSave = async (e: React.FormEvent) => {
@@ -155,7 +237,7 @@ export default function DeliverySurgeSettings() {
         setPreviewLoading(true);
         setPreviewResult(null);
         try {
-            const res = await previewDeliveryFee(Number(previewLat), Number(previewLng));
+            const res = await previewDeliveryFee(Number(previewLat), Number(previewLng), previewKm === '' ? null : Number(previewKm));
             setPreviewResult(res?.data || null);
         } catch (error: any) {
             message.error(error?.response?.data?.message || 'Failed to compute preview.');
@@ -197,7 +279,7 @@ export default function DeliverySurgeSettings() {
         setOverrideSaving(true);
         try {
             const res = await updateCitySurgeOverride(selectedCity._id, cityOverride);
-            message.success(`Surge override saved for ${selectedCity.name}.`);
+            message.success(`Pricing saved for ${selectedCity.name}.`);
             if (res?.data?.surgeOverride) setCityOverride({ ...emptyOverride, ...res.data.surgeOverride });
             fetchStatus();
             fetchRideStatus();
@@ -217,7 +299,7 @@ export default function DeliverySurgeSettings() {
     return (
         <div className="grid gap-6">
             <div className="panel">
-                <h2 className="text-lg font-semibold mb-1">Surge Pricing — Delivery &amp; Rides</h2>
+                <h2 className="text-lg font-semibold mb-1">Delivery Pricing (per km) &amp; Surge</h2>
                 <p className="text-sm text-gray-500 mb-4">
                     One shared engine for both: a zone's live demand (active orders, or unmatched ride requests) outpacing its available riders drives the multiplier up — multiplied onto the flat delivery fee for food orders, or onto the computed trip fare for cab/parcel rides. Zones come from{' '}
                     <a href="/qdos/locations" className="underline">
@@ -235,40 +317,49 @@ export default function DeliverySurgeSettings() {
                             <label>Surge pricing enabled globally</label>
                         </div>
 
-                        <div className="input-field">
-                            <label>Base Delivery Fee (₹)</label>
-                            <input
-                                type="number"
-                                min={0}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.baseDeliveryFee}
-                                onChange={(e) => setSettings({ ...settings, baseDeliveryFee: Number(e.target.value) })}
-                            />
-                            <p className="text-xs text-gray-400 mt-1">What the customer is charged for delivery, before surge.</p>
-                        </div>
-
-                        <div className="input-field">
-                            <label>Rider Base Fare (₹)</label>
-                            <input
-                                type="number"
-                                min={0}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.riderBaseFare}
-                                onChange={(e) => setSettings({ ...settings, riderBaseFare: Number(e.target.value) })}
-                            />
-                            <p className="text-xs text-gray-400 mt-1">What the rider earns per delivery, before distance and surge. Separate from the customer's fee above.</p>
-                        </div>
-
-                        <div className="input-field">
-                            <label>Rider Per-Km Rate (₹)</label>
-                            <input
-                                type="number"
-                                min={0}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.riderPerKmRate}
-                                onChange={(e) => setSettings({ ...settings, riderPerKmRate: Number(e.target.value) })}
-                            />
-                            <p className="text-xs text-gray-400 mt-1">Added per km of delivery distance to the rider's payout. Both rider fields scale with the same surge multiplier as the customer's delivery fee, so riders earn more exactly when a zone is surging.</p>
+                        <div className="col-span-2 rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4">
+                            <div className="col-span-3">
+                                <div className="font-medium">Food delivery fee — per km (all cities)</div>
+                                <p className="text-xs text-gray-500">
+                                    Customer pays this for delivery and the rider earns it. Base fee covers the first km, then ₹ per km after (by road). Surge multiplies it; the long-distance fee
+                                    (Platform Settings) is added on top. Set a different rate for one city in <b>City-Specific Overrides</b> below. Shop delivery rates are in Platform Settings → Grocery
+                                    delivery (and per city below).
+                                </p>
+                            </div>
+                            <div className="input-field">
+                                <label>Base fee (₹)</label>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    className="w-full border border-gray-300 rounded-md"
+                                    value={settings.baseDeliveryFee}
+                                    onChange={(e) => setSettings({ ...settings, baseDeliveryFee: Number(e.target.value) })}
+                                />
+                            </div>
+                            <div className="input-field">
+                                <label>Km included in base fee</label>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    step="0.5"
+                                    className="w-full border border-gray-300 rounded-md"
+                                    value={settings.baseDeliveryKm ?? 0}
+                                    onChange={(e) => setSettings({ ...settings, baseDeliveryKm: Number(e.target.value) })}
+                                />
+                            </div>
+                            <div className="input-field">
+                                <label>₹ per km after that</label>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    className="w-full border border-gray-300 rounded-md"
+                                    value={settings.perKmDeliveryFee ?? 0}
+                                    onChange={(e) => setSettings({ ...settings, perKmDeliveryFee: Number(e.target.value) })}
+                                />
+                            </div>
+                            <div className="col-span-3">
+                                <FeeExamples base={settings.baseDeliveryFee} baseKm={settings.baseDeliveryKm ?? 0} perKm={settings.perKmDeliveryFee ?? 0} />
+                            </div>
                         </div>
 
                         <div className="input-field">
@@ -404,10 +495,96 @@ export default function DeliverySurgeSettings() {
                 )}
             </div>
 
+            <div className="panel">
+                <h2 className="text-lg font-semibold mb-1">State-Wide Pricing</h2>
+                <p className="text-sm text-gray-500 mb-4">
+                    Per-km delivery rates for a whole state. Order used for every order: <b>city rate → state rate → global rate</b> (above / Platform Settings). Leave a field blank to use the
+                    global value. Places outside every city zone use the state of the nearest city. To switch a service off in a state, use{' '}
+                    <a href="/qdos/locations" className="underline">
+                        Locations
+                    </a>
+                    .
+                </p>
+
+                <div className="input-field max-w-sm mb-4">
+                    <label>State</label>
+                    <select className="w-full border border-gray-300 rounded-md" value={pricingStateId} onChange={(e) => pickPricingState(e.target.value)}>
+                        <option value="">Select a state…</option>
+                        {states.map((s: any) => {
+                            const has = s.pricing && Object.values(s.pricing).some((v) => v != null);
+                            return (
+                                <option key={s._id} value={s._id}>
+                                    {s.name}
+                                    {has ? ' • custom rates' : ''}
+                                </option>
+                            );
+                        })}
+                    </select>
+                    {states.length === 0 && <p className="text-xs text-gray-400 mt-1">No states yet — add them on Locations.</p>}
+                </div>
+
+                {pricingStateId && (
+                    <form className="grid gap-4" onSubmit={handleSaveStatePricing}>
+                        <div className="rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4">
+                            <div className="col-span-3 font-medium">Food delivery — per km</div>
+                            <OptNum label="Base fee (₹)" value={statePricing.baseDeliveryFee} hint={`Global ₹${settings.baseDeliveryFee}`} onChange={(v) => setStatePricingForm({ ...statePricing, baseDeliveryFee: v })} />
+                            <OptNum
+                                label="Km included in base fee"
+                                step="0.5"
+                                value={statePricing.baseDeliveryKm}
+                                hint={`Global ${settings.baseDeliveryKm ?? 0} km`}
+                                onChange={(v) => setStatePricingForm({ ...statePricing, baseDeliveryKm: v })}
+                            />
+                            <OptNum
+                                label="₹ per km after that"
+                                value={statePricing.perKmDeliveryFee}
+                                hint={`Global ₹${settings.perKmDeliveryFee ?? 0}`}
+                                onChange={(v) => setStatePricingForm({ ...statePricing, perKmDeliveryFee: v })}
+                            />
+                            <div className="col-span-3">
+                                <FeeExamples
+                                    base={statePricing.baseDeliveryFee ?? settings.baseDeliveryFee}
+                                    baseKm={statePricing.baseDeliveryKm ?? settings.baseDeliveryKm ?? 0}
+                                    perKm={statePricing.perKmDeliveryFee ?? settings.perKmDeliveryFee ?? 0}
+                                />
+                            </div>
+                        </div>
+                        <div className="rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4">
+                            <div className="col-span-3 font-medium">Shop (grocery) delivery — per km</div>
+                            <OptNum label="Base fee (₹)" value={statePricing.shopBaseFee} onChange={(v) => setStatePricingForm({ ...statePricing, shopBaseFee: v })} />
+                            <OptNum label="Km included in base fee" step="0.5" value={statePricing.shopBaseKm} onChange={(v) => setStatePricingForm({ ...statePricing, shopBaseKm: v })} />
+                            <OptNum label="₹ per km after that" value={statePricing.shopPerKm} onChange={(v) => setStatePricingForm({ ...statePricing, shopPerKm: v })} />
+                            {statePricing.shopBaseFee != null && statePricing.shopBaseKm != null && statePricing.shopPerKm != null && (
+                                <div className="col-span-3">
+                                    <FeeExamples base={statePricing.shopBaseFee} baseKm={statePricing.shopBaseKm} perKm={statePricing.shopPerKm} />
+                                </div>
+                            )}
+                        </div>
+                        <div className="flex gap-3">
+                            <button disabled={statePricingSaving} className="submit-btn" type="submit">
+                                {statePricingSaving ? 'Wait...' : 'Save State Pricing'}
+                            </button>
+                            <button type="button" className="text-xs underline text-gray-500" onClick={() => setStatePricingForm(emptyStatePricing)}>
+                                Clear all (use global)
+                            </button>
+                        </div>
+                    </form>
+                )}
+            </div>
+
             <div className="panel" id="city-override-panel">
                 <h2 className="text-lg font-semibold mb-1">City-Specific Overrides</h2>
                 <p className="text-sm text-gray-500 mb-4">
-                    Override any of the global settings above for one specific city — applies to both delivery and rides there. Leave a field blank to inherit the global value.
+                    Set a city&apos;s own per-km delivery rates (food and shop) and surge limits — e.g. a different rate for Himachal cities. Leave a field blank to inherit the global value.
+                    Cities come from{' '}
+                    <a href="/qdos/locations" className="underline">
+                        Locations
+                    </a>{' '}
+                    (an order uses the city whose zone the restaurant / shop is in). Cab, auto and bike fares per km are set on{' '}
+                    <a href="/qdos/ride-fares" className="underline">
+                        Ride Fares
+                    </a>
+                    .
                 </p>
 
                 <form className="flex flex-wrap items-end gap-3 mb-4" onSubmit={handleCitySearch}>
@@ -471,16 +648,50 @@ export default function DeliverySurgeSettings() {
                             </select>
                         </div>
 
-                        <div className="input-field">
-                            <label>Base Delivery Fee (₹, blank = inherit)</label>
-                            <input
-                                type="number"
-                                min={0}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={cityOverride.baseDeliveryFee ?? ''}
-                                onChange={(e) => setCityOverride({ ...cityOverride, baseDeliveryFee: e.target.value === '' ? null : Number(e.target.value) })}
+                        <div className="col-span-2 rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4">
+                            <div className="col-span-3">
+                                <div className="font-medium">Food delivery in {selectedCity.name} — per km</div>
+                                <p className="text-xs text-gray-500">Customer fee = rider earning. Blank = use the global value.</p>
+                            </div>
+                            <OptNum label="Base fee (₹)" value={cityOverride.baseDeliveryFee} hint={`Global ₹${settings.baseDeliveryFee}`} onChange={(v) => setCityOverride({ ...cityOverride, baseDeliveryFee: v })} />
+                            <OptNum
+                                label="Km included in base fee"
+                                step="0.5"
+                                value={cityOverride.baseDeliveryKm}
+                                hint={`Global ${settings.baseDeliveryKm ?? 0} km`}
+                                onChange={(v) => setCityOverride({ ...cityOverride, baseDeliveryKm: v })}
                             />
+                            <OptNum
+                                label="₹ per km after that"
+                                value={cityOverride.perKmDeliveryFee}
+                                hint={`Global ₹${settings.perKmDeliveryFee ?? 0}`}
+                                onChange={(v) => setCityOverride({ ...cityOverride, perKmDeliveryFee: v })}
+                            />
+                            <div className="col-span-3">
+                                <FeeExamples
+                                    base={cityOverride.baseDeliveryFee ?? settings.baseDeliveryFee}
+                                    baseKm={cityOverride.baseDeliveryKm ?? settings.baseDeliveryKm ?? 0}
+                                    perKm={cityOverride.perKmDeliveryFee ?? settings.perKmDeliveryFee ?? 0}
+                                />
+                            </div>
                         </div>
+
+                        <div className="col-span-2 rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4">
+                            <div className="col-span-3">
+                                <div className="font-medium">Shop (grocery) delivery in {selectedCity.name} — per km</div>
+                                <p className="text-xs text-gray-500">Customer fee = rider earning. Blank = use the global Grocery delivery values from Platform Settings.</p>
+                            </div>
+                            <OptNum label="Base fee (₹)" value={cityOverride.shopBaseFee} onChange={(v) => setCityOverride({ ...cityOverride, shopBaseFee: v })} />
+                            <OptNum label="Km included in base fee" step="0.5" value={cityOverride.shopBaseKm} onChange={(v) => setCityOverride({ ...cityOverride, shopBaseKm: v })} />
+                            <OptNum label="₹ per km after that" value={cityOverride.shopPerKm} onChange={(v) => setCityOverride({ ...cityOverride, shopPerKm: v })} />
+                            {cityOverride.shopBaseFee != null && cityOverride.shopBaseKm != null && cityOverride.shopPerKm != null && (
+                                <div className="col-span-3">
+                                    <FeeExamples base={cityOverride.shopBaseFee} baseKm={cityOverride.shopBaseKm} perKm={cityOverride.shopPerKm} />
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="col-span-2 font-medium">Surge in {selectedCity.name}</div>
 
                         <div className="input-field">
                             <label>Max Multiplier (blank = inherit)</label>
@@ -671,6 +882,10 @@ export default function DeliverySurgeSettings() {
                         <label>Longitude</label>
                         <input type="number" step="any" className="border border-gray-300 rounded-md" value={previewLng} onChange={(e) => setPreviewLng(e.target.value)} />
                     </div>
+                    <div className="input-field">
+                        <label>Delivery distance (km, optional)</label>
+                        <input type="number" min={0} step="0.1" className="border border-gray-300 rounded-md" value={previewKm} onChange={(e) => setPreviewKm(e.target.value)} />
+                    </div>
                     <button disabled={previewLoading} className="submit-btn" type="submit">
                         {previewLoading ? 'Wait...' : 'Preview'}
                     </button>
@@ -680,6 +895,10 @@ export default function DeliverySurgeSettings() {
                     <div className="mt-4 rounded-md border border-gray-200 p-3 text-sm grid gap-1">
                         <div>
                             Zone: <span className="font-medium">{previewResult.matchedZone ? previewResult.cityName : 'No zone matched — flat default fee'}</span>
+                        </div>
+                        <div className="text-gray-500">
+                            Rate: ₹{previewResult.baseDeliveryFee} for the first {previewResult.baseDeliveryKm} km + ₹{previewResult.perKmDeliveryFee}/km
+                            {previewResult.distanceKm != null ? ` · distance ${previewResult.distanceKm} km` : ' · no distance given (base fee only)'}
                         </div>
                         <div>Normal Delivery Fee: ₹{previewResult.normalDeliveryFee}</div>
                         <div>Surge Multiplier: {previewResult.surgeMultiplier}x</div>

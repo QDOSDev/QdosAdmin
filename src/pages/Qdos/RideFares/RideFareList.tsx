@@ -3,7 +3,12 @@ import { message } from 'antd';
 import { Modal, ModalContent, ModalHeader, ModalBody, useDisclosure } from '@nextui-org/react';
 import Edit from '../../../../public/assets/APSIcon/Edit';
 import Tableempty from '../../Tableempty';
-import { getRideFarePlans, upsertRideFarePlan, getCities } from '../../../services/qdosApi';
+import { getRideFarePlans, upsertRideFarePlan, getCities, getStates } from '../../../services/qdosApi';
+
+type Scope = 'global' | 'state' | 'city';
+
+// how a plan applies: one city, a whole state, or everywhere else (global)
+const scopeLabel = (p: any) => (p.city ? `City: ${p.city}` : p.state ? `State: ${p.state}` : 'Global default (all India)');
 
 const VEHICLE_TYPES = ['MOTO', 'AUTO', 'CAR_ECONOMY', 'CAR_AC', 'TEMPO'];
 const VEHICLE_TYPE_LABELS: Record<string, string> = {
@@ -16,7 +21,9 @@ const VEHICLE_TYPE_LABELS: Record<string, string> = {
 
 const emptyForm = {
     vehicleType: 'MOTO',
+    scope: 'global' as Scope,
     city: '',
+    state: '',
     baseFare: 0,
     perKmRate: 0,
     perMinuteRate: 0,
@@ -30,6 +37,7 @@ export default function RideFareList() {
     const [list, setList] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [cities, setCities] = useState<any[]>([]);
+    const [states, setStates] = useState<any[]>([]);
     const modal = useDisclosure();
     const [formData, setFormData] = useState(emptyForm);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -56,9 +64,19 @@ export default function RideFareList() {
         }
     };
 
+    const fetchStates = async () => {
+        try {
+            const res = await getStates();
+            setStates(res?.data || []);
+        } catch {
+            // non-critical -- the state select just stays empty
+        }
+    };
+
     useEffect(() => {
         fetchList();
         fetchCities();
+        fetchStates();
     }, []);
 
     const openCreateModal = () => {
@@ -69,7 +87,9 @@ export default function RideFareList() {
     const openEditModal = (plan: any) => {
         setFormData({
             vehicleType: plan.vehicleType,
+            scope: plan.city ? 'city' : plan.state ? 'state' : 'global',
             city: plan.city || '',
+            state: plan.state || '',
             baseFare: plan.baseFare || 0,
             perKmRate: plan.perKmRate || 0,
             perMinuteRate: plan.perMinuteRate || 0,
@@ -85,7 +105,14 @@ export default function RideFareList() {
         e.preventDefault();
         setIsSubmitting(true);
         try {
-            await upsertRideFarePlan({ ...formData, city: formData.city || null });
+            if (formData.scope === 'city' && !formData.city) throw { response: { data: { message: 'Pick a city' } } };
+            if (formData.scope === 'state' && !formData.state) throw { response: { data: { message: 'Pick a state' } } };
+            const { scope, ...rest } = formData;
+            await upsertRideFarePlan({
+                ...rest,
+                city: scope === 'city' ? formData.city : null,
+                state: scope === 'state' ? formData.state : null,
+            });
             message.success('Ride fare plan saved.');
             modal.onClose();
             fetchList();
@@ -98,7 +125,12 @@ export default function RideFareList() {
     return (
         <div className="panel">
             <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold">Ride Fare Plans</h2>
+                <div>
+                    <h2 className="text-lg font-semibold">Ride Fare Plans</h2>
+                    <p className="text-sm text-gray-500">
+                        Per vehicle (bike, auto, car, tempo). For each ride the most specific plan wins: <b>city plan → state plan → global default</b>. The rider earns the full fare.
+                    </p>
+                </div>
                 <button className="submit-btn" onClick={openCreateModal}>
                     + New / Upsert Plan
                 </button>
@@ -109,7 +141,7 @@ export default function RideFareList() {
                     <thead>
                         <tr className="border-b bg-gray-50">
                             <th className="px-4 py-3 text-left">Vehicle</th>
-                            <th className="px-4 py-3 text-left">City</th>
+                            <th className="px-4 py-3 text-left">Applies to</th>
                             <th className="px-4 py-3 text-left">Base Fare</th>
                             <th className="px-4 py-3 text-left">Per Km</th>
                             <th className="px-4 py-3 text-left">Per Min</th>
@@ -134,7 +166,7 @@ export default function RideFareList() {
                             list.map((p: any) => (
                                 <tr key={p._id} className="border-b last:border-b-0 hover:shadow-sm">
                                     <td className="px-4 py-3 font-medium">{VEHICLE_TYPE_LABELS[p.vehicleType] || p.vehicleType}</td>
-                                    <td className="px-4 py-3">{p.city || 'Global default'}</td>
+                                    <td className="px-4 py-3 capitalize">{scopeLabel(p)}</td>
                                     <td className="px-4 py-3">{p.baseFare}</td>
                                     <td className="px-4 py-3">{p.perKmRate}</td>
                                     <td className="px-4 py-3">{p.perMinuteRate}</td>
@@ -182,9 +214,41 @@ export default function RideFareList() {
                                         </select>
                                     </div>
                                     <div className="input-field">
-                                        <label>City (blank = global default)</label>
+                                        <label>Applies to</label>
+                                        <select
+                                            className="w-full border border-gray-300 rounded-md"
+                                            value={formData.scope}
+                                            onChange={(e) => setFormData({ ...formData, scope: e.target.value as Scope })}
+                                        >
+                                            <option value="global">Global default (all India)</option>
+                                            <option value="state">A whole state</option>
+                                            <option value="city">One city</option>
+                                        </select>
+                                    </div>
+                                    {formData.scope === 'state' && (
+                                        <div className="input-field col-span-2">
+                                            <label>
+                                                State <span className="text-red-500">*</span>
+                                            </label>
+                                            <select className="w-full border border-gray-300 rounded-md" value={formData.state} onChange={(e) => setFormData({ ...formData, state: e.target.value })}>
+                                                <option value="">Select a state…</option>
+                                                {states.map((s: any) => (
+                                                    // stored lowercase, same as RideFarePlan.state
+                                                    <option key={s._id} value={s.name.toLowerCase()}>
+                                                        {s.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <p className="text-xs text-gray-400 mt-1">Used for every city in this state that has no plan of its own.</p>
+                                        </div>
+                                    )}
+                                    {formData.scope === 'city' && (
+                                    <div className="input-field col-span-2">
+                                        <label>
+                                            City <span className="text-red-500">*</span>
+                                        </label>
                                         <select className="w-full border border-gray-300 rounded-md" value={formData.city} onChange={(e) => setFormData({ ...formData, city: e.target.value })}>
-                                            <option value="">— Global default —</option>
+                                            <option value="">Select a city…</option>
                                             {cities.map((c: any) => (
                                                 // value is lowercased to match what the backend actually stores
                                                 // (RideFarePlan.city is always trim+lowercase — see
@@ -200,6 +264,7 @@ export default function RideFareList() {
                                             Sourced from <a href="/qdos/locations" className="underline">Locations</a> — a plan only ever applies to rides whose pickup point falls inside that city's zone.
                                         </p>
                                     </div>
+                                    )}
                                     <div className="input-field">
                                         <label>Base Fare</label>
                                         <input

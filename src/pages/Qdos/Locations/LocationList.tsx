@@ -5,10 +5,39 @@ import { Modal, ModalContent, ModalHeader, ModalBody, useDisclosure } from '@nex
 import Edit from '../../../../public/assets/APSIcon/Edit';
 import Delete from '../../../../public/assets/APSIcon/delect';
 import Tableempty from '../../Tableempty';
-import { getStates, createState, deleteState, getCities, createCity, updateCity, deleteCity, setCityRideBan } from '../../../services/qdosApi';
+import { getStates, createState, deleteState, getCities, createCity, updateCity, deleteCity, setStateBlocks, setCityBlocks } from '../../../services/qdosApi';
 
 const emptyStateForm = { name: '', code: '' };
 const emptyCityForm = { name: '', stateId: '', lat: '', lng: '', radiusKm: '30' };
+
+const SERVICES = [
+    { key: 'food', label: 'Food' },
+    { key: 'shop', label: 'Shop' },
+    { key: 'rides', label: 'Rides' },
+] as const;
+type ServiceKey = (typeof SERVICES)[number]['key'];
+
+// what's blocked for a state or a city row (city rides = ridesBanned)
+const blockedOf = (kind: 'state' | 'city', row: any): Record<ServiceKey, boolean> =>
+    kind === 'state'
+        ? { food: !!row.blocks?.food, shop: !!row.blocks?.shop, rides: !!row.blocks?.rides }
+        : { food: !!row.blocks?.food, shop: !!row.blocks?.shop, rides: !!row.ridesBanned };
+
+const reasonOf = (kind: 'state' | 'city', row: any) => (kind === 'state' ? row.blocks?.reason : row.blocks?.reason || row.ridesBanReason) || '';
+
+// Food / Shop / Rides chips — green = live, red = blocked
+const ServiceChips = ({ kind, row, onClick }: { kind: 'state' | 'city'; row: any; onClick: () => void }) => {
+    const b = blockedOf(kind, row);
+    return (
+        <button type="button" className="flex flex-wrap gap-1" onClick={onClick} title={reasonOf(kind, row) || 'Click to change'}>
+            {SERVICES.map((s) => (
+                <span key={s.key} className={`px-2 py-0.5 rounded-md text-xs font-medium ${b[s.key] ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
+                    {s.label} {b[s.key] ? '✕' : '✓'}
+                </span>
+            ))}
+        </button>
+    );
+};
 
 export default function LocationList() {
     const [states, setStates] = useState<any[]>([]);
@@ -173,49 +202,43 @@ export default function LocationList() {
         });
     };
 
-    const handleToggleRideBan = (city: any) => {
-        if (city.ridesBanned) {
-            Swal.fire({
-                title: `Lift ride ban for ${city.name}?`,
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonColor: getComputedStyle(document.documentElement).getPropertyValue('--yellow-color').trim(),
-                cancelButtonColor: '#6b7280',
-                confirmButtonText: 'Yes, unban',
-            }).then(async (result) => {
-                if (!result.isConfirmed) return;
-                try {
-                    await setCityRideBan(city._id, false);
-                    message.success('Ride ban lifted.');
-                    fetchCities(cityPage);
-                } catch (error: any) {
-                    message.error(error?.response?.data?.message || 'Failed to lift ride ban.');
-                }
-            });
+    // ---- Services on / off (state or city) ----
+
+    const servicesModal = useDisclosure();
+    const [servicesTarget, setServicesTarget] = useState<{ kind: 'state' | 'city'; row: any } | null>(null);
+    const [servicesForm, setServicesForm] = useState<{ blocked: Record<ServiceKey, boolean>; reason: string }>({ blocked: { food: false, shop: false, rides: false }, reason: '' });
+    const [isSubmittingServices, setIsSubmittingServices] = useState(false);
+
+    const openServices = (kind: 'state' | 'city', row: any) => {
+        setServicesTarget({ kind, row });
+        setServicesForm({ blocked: blockedOf(kind, row), reason: reasonOf(kind, row) });
+        servicesModal.onOpen();
+    };
+
+    const handleServicesSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!servicesTarget) return;
+        const anyBlocked = Object.values(servicesForm.blocked).some(Boolean);
+        if (anyBlocked && !servicesForm.reason.trim()) {
+            message.error('Add a reason — customers see it when a service is blocked.');
             return;
         }
-
-        Swal.fire({
-            title: `Ban rides in ${city.name}?`,
-            text: 'New cab ride bookings with a pickup point in this city will be rejected. Food delivery is unaffected.',
-            icon: 'warning',
-            input: 'text',
-            inputLabel: 'Reason',
-            inputValidator: (value) => (!value ? 'A reason is required' : undefined),
-            showCancelButton: true,
-            confirmButtonColor: '#d33',
-            cancelButtonColor: '#6b7280',
-            confirmButtonText: 'Ban rides',
-        }).then(async (result) => {
-            if (!result.isConfirmed) return;
-            try {
-                await setCityRideBan(city._id, true, result.value);
-                message.success('Rides banned in this city.');
+        setIsSubmittingServices(true);
+        try {
+            const payload = { ...servicesForm.blocked, reason: servicesForm.reason.trim() || undefined };
+            if (servicesTarget.kind === 'state') {
+                await setStateBlocks(servicesTarget.row._id, payload);
+                fetchStates();
+            } else {
+                await setCityBlocks(servicesTarget.row._id, payload);
                 fetchCities(cityPage);
-            } catch (error: any) {
-                message.error(error?.response?.data?.message || 'Failed to ban rides.');
             }
-        });
+            message.success(`Services updated for ${servicesTarget.row.name}.`);
+            servicesModal.onClose();
+        } catch (error: any) {
+            message.error(error?.response?.data?.message || 'Failed to update services.');
+        }
+        setIsSubmittingServices(false);
     };
 
     return (
@@ -224,7 +247,10 @@ export default function LocationList() {
                 <div className="flex items-center justify-between mb-4">
                     <div>
                         <h2 className="text-lg font-semibold">States</h2>
-                        <p className="text-sm text-gray-500">Feeds the state dropdown when creating a city below.</p>
+                        <p className="text-sm text-gray-500">
+                            Click a state&apos;s services to switch food / shop / rides off for the whole state (e.g. not launched yet). State-wide delivery rates are on Delivery Pricing &amp; Surge; ride
+                            fares per state on Ride Fares.
+                        </p>
                     </div>
                     <button className="submit-btn" onClick={openCreateStateModal}>
                         + New State
@@ -238,6 +264,7 @@ export default function LocationList() {
                                 <th className="px-4 py-3 text-left">Name</th>
                                 <th className="px-4 py-3 text-left">Code</th>
                                 <th className="px-4 py-3 text-left">Active</th>
+                                <th className="px-4 py-3 text-left">Services</th>
                                 <th className="px-4 py-3 text-left">Actions</th>
                             </tr>
                         </thead>
@@ -245,13 +272,13 @@ export default function LocationList() {
                             {statesLoading ? (
                                 [...Array(3)].map((_, i) => (
                                     <tr key={i} className="border-b">
-                                        <td className="px-4 py-3" colSpan={4}>
+                                        <td className="px-4 py-3" colSpan={5}>
                                             <div className="w-full rounded h-5 bg-gray-200 animate-pulse" />
                                         </td>
                                     </tr>
                                 ))
                             ) : states.length === 0 ? (
-                                <Tableempty length={4} />
+                                <Tableempty length={5} />
                             ) : (
                                 states.map((s: any) => (
                                     <tr key={s._id} className="border-b last:border-b-0 hover:shadow-sm">
@@ -261,6 +288,9 @@ export default function LocationList() {
                                             <span className={`px-2 py-1 rounded-md text-xs font-medium ${s.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>
                                                 {s.isActive ? 'Active' : 'Inactive'}
                                             </span>
+                                        </td>
+                                        <td className="px-4 py-3">
+                                            <ServiceChips kind="state" row={s} onClick={() => openServices('state', s)} />
                                         </td>
                                         <td className="px-4 py-3">
                                             <span className="cursor-pointer" onClick={() => handleDeleteState(s)}>
@@ -279,7 +309,10 @@ export default function LocationList() {
                 <div className="flex items-center justify-between mb-4">
                     <div>
                         <h2 className="text-lg font-semibold">Cities</h2>
-                        <p className="text-sm text-gray-500">Each city's location + radius defines its service zone, used for city-scoped ride pricing and the ride ban below.</p>
+                        <p className="text-sm text-gray-500">
+                            Each city&apos;s location + radius is its service zone — used for city prices (delivery and ride fares) and to switch services off in just this city. A city
+                            follows its state&apos;s blocks too.
+                        </p>
                     </div>
                     <button className="submit-btn" onClick={openCreateCityModal} disabled={states.length === 0}>
                         + New City
@@ -313,7 +346,7 @@ export default function LocationList() {
                                 <th className="px-4 py-3 text-left">State</th>
                                 <th className="px-4 py-3 text-left">Location</th>
                                 <th className="px-4 py-3 text-left">Radius</th>
-                                <th className="px-4 py-3 text-left">Rides</th>
+                                <th className="px-4 py-3 text-left">Services</th>
                                 <th className="px-4 py-3 text-left">Actions</th>
                             </tr>
                         </thead>
@@ -338,13 +371,7 @@ export default function LocationList() {
                                         </td>
                                         <td className="px-4 py-3">{c.radiusKm} km</td>
                                         <td className="px-4 py-3">
-                                            <button
-                                                className={`px-2 py-1 rounded-md text-xs font-medium ${c.ridesBanned ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}
-                                                onClick={() => handleToggleRideBan(c)}
-                                                title={c.ridesBanned ? c.ridesBanReason : undefined}
-                                            >
-                                                {c.ridesBanned ? 'Banned' : 'Allowed'}
-                                            </button>
+                                            <ServiceChips kind="city" row={c} onClick={() => openServices('city', c)} />
                                         </td>
                                         <td className="px-4 py-3">
                                             <div className="flex gap-3">
@@ -377,6 +404,54 @@ export default function LocationList() {
                     </div>
                 </div>
             </div>
+
+            <Modal isOpen={servicesModal.isOpen} onOpenChange={servicesModal.onOpenChange} size="md">
+                <ModalContent>
+                    {(onClose) => (
+                        <>
+                            <ModalHeader>
+                                Services in {servicesTarget?.row?.name} {servicesTarget?.kind === 'state' ? '(whole state)' : '(this city)'}
+                            </ModalHeader>
+                            <ModalBody>
+                                <form className="grid gap-4 pb-4" onSubmit={handleServicesSubmit}>
+                                    <p className="text-sm text-gray-500">
+                                        Untick a service to switch it off. Customers there won&apos;t see restaurants / shops, and checkout or ride booking is refused with your reason.
+                                        {servicesTarget?.kind === 'state' ? ' Applies to every city in this state.' : ''}
+                                    </p>
+                                    {SERVICES.map((s) => (
+                                        <label key={s.key} className="flex items-center gap-3">
+                                            <input
+                                                type="checkbox"
+                                                checked={!servicesForm.blocked[s.key]}
+                                                onChange={(e) => setServicesForm({ ...servicesForm, blocked: { ...servicesForm.blocked, [s.key]: !e.target.checked } })}
+                                            />
+                                            <span className="font-medium">{s.label}</span>
+                                            <span className={`text-xs ${servicesForm.blocked[s.key] ? 'text-red-600' : 'text-green-600'}`}>{servicesForm.blocked[s.key] ? 'Blocked' : 'Live'}</span>
+                                        </label>
+                                    ))}
+                                    <div className="input-field">
+                                        <label>Reason (shown to customers)</label>
+                                        <input
+                                            className="w-full border border-gray-300 rounded-md"
+                                            placeholder="e.g. Coming soon to your area"
+                                            value={servicesForm.reason}
+                                            onChange={(e) => setServicesForm({ ...servicesForm, reason: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className="flex justify-start gap-2 mt-2">
+                                        <button type="button" className="Close-btn" onClick={onClose}>
+                                            Cancel
+                                        </button>
+                                        <button disabled={isSubmittingServices} className="submit-btn" type="submit">
+                                            {isSubmittingServices ? 'Wait...' : 'Save'}
+                                        </button>
+                                    </div>
+                                </form>
+                            </ModalBody>
+                        </>
+                    )}
+                </ModalContent>
+            </Modal>
 
             <Modal isOpen={stateModal.isOpen} onOpenChange={stateModal.onOpenChange} size="md">
                 <ModalContent>
