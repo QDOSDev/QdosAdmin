@@ -67,7 +67,7 @@ const RADIUS_KEYS = Object.keys(RADIUS_META) as RadiusKey[];
 const TABS: { key: TabKey; label: string; desc: string }[] = [
     { key: 'payments', label: 'Taxes & payments', desc: 'GST and online payment fee' },
     { key: 'food', label: 'Food delivery', desc: 'Restaurants: distance, extra fee, delivery time' },
-    { key: 'grocery', label: 'Grocery delivery', desc: 'Shops: fees, distance, extra fee' },
+    { key: 'grocery', label: 'Grocery delivery', desc: 'Shops: distance, extra fee' },
     { key: 'riders', label: 'Riders', desc: 'Who gets ride and order requests' },
 ];
 
@@ -375,10 +375,6 @@ export default function PlatformSettings() {
             await updatePlatformSettings({
                 gstPercentage: Number(form.gst),
                 onlinePaymentFeePercentage: Number(form.onlineFee),
-                groceryDeliveryBaseFee: Number(form.grocery.base),
-                groceryDeliveryBaseKm: Number(form.grocery.baseKm),
-                groceryDeliveryPerKm: Number(form.grocery.perKm),
-                groceryHandlingFee: Number(form.grocery.handling),
                 ...Object.fromEntries(RADIUS_KEYS.map((k) => [k, Number(form.radius[k])])),
                 normalDeliveryKm: Number(form.longDist.normalKm),
                 longDistanceFlatFee: Math.round(Number(form.longDist.flat)),
@@ -402,7 +398,6 @@ export default function PlatformSettings() {
 
     const { grocery, radius, timeCheck } = form;
     const prep = Number(timeCheck.prepMinutes || 0);
-    const groceryExampleFee = Number(grocery.base || 0) + Math.max(0, Math.ceil(4.2 - Number(grocery.baseKm || 0))) * Number(grocery.perKm || 0);
     const status = current?.deliveryTimeStatus;
 
     return (
@@ -577,26 +572,13 @@ export default function PlatformSettings() {
                     {/* ── Grocery delivery ── */}
                     {tab === 'grocery' && (
                         <div className="grid gap-4">
-                            <Card
-                                title="Delivery & handling fees"
-                                subtitle={'Base fee covers the first few km, then a fee per extra km. Delivery is free once the cart reaches the shop\'s "free delivery above" amount (set per shop). Handling is a flat fee per order.'}
-                            >
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                    <NumField label="Base delivery fee" prefix="₹" value={grocery.base} onChange={(v) => set('grocery', { ...grocery, base: v })} error={shownErrors['grocery.base']} testId="grocery-base" />
-                                    <NumField label="Base fee covers the first" suffix="km" value={grocery.baseKm} onChange={(v) => set('grocery', { ...grocery, baseKm: v })} error={shownErrors['grocery.baseKm']} testId="grocery-baseKm" />
-                                    <NumField label="Each extra km" prefix="₹" value={grocery.perKm} onChange={(v) => set('grocery', { ...grocery, perKm: v })} error={shownErrors['grocery.perKm']} testId="grocery-perKm" />
-                                    <NumField
-                                        label="Handling & packaging"
-                                        prefix="₹"
-                                        value={grocery.handling}
-                                        onChange={(v) => set('grocery', { ...grocery, handling: v })}
-                                        error={shownErrors['grocery.handling']}
-                                        testId="grocery-handling"
-                                    />
+                            <Card title="Delivery & handling fees" subtitle="Shop delivery fees are now set together with food fees on the Delivery Pricing page.">
+                                <div className="text-sm">
+                                    All-India now: ₹{grocery.base} for the first {grocery.baseKm} km, then ₹{grocery.perKm} per km · handling ₹{grocery.handling}.{' '}
+                                    <a href="/qdos/delivery-surge#all-india-fees" className="underline text-primary">
+                                        Change on Delivery Pricing →
+                                    </a>
                                 </div>
-                                <p className="text-xs text-gray-400 mt-3">
-                                    Example: a 4.2 km order pays ₹{groceryExampleFee} delivery + ₹{grocery.handling || 0} handling.
-                                </p>
                             </Card>
                             <RadiusCard k="shopRadiusKm" value={radius.shopRadiusKm} onChange={(v) => set('radius', { ...radius, shopRadiusKm: v })} error={shownErrors['radius.shopRadiusKm']} />
                             <LongDistanceCard

@@ -12,6 +12,8 @@ import {
     updateCitySurgeOverride,
     getStates,
     setStatePricing,
+    getPlatformSettings,
+    updatePlatformSettings,
     DeliverySurgeSettings as SettingsType,
     CitySurgeOverride,
     StatePricing,
@@ -85,6 +87,39 @@ const FreeDeliveryNote = ({ value }: { value?: number | null }) =>
         <span>Off: customers always pay the delivery fee. Enter an amount (e.g. 199) to give free delivery above it.</span>
     );
 
+// a labelled number input with an optional one-line explanation; blank → null
+const NumInput = ({
+    label,
+    value,
+    onChange,
+    step,
+    min = 0,
+    placeholder,
+    help,
+}: {
+    label: string;
+    value: number | null | undefined;
+    onChange: (v: number | null) => void;
+    step?: string;
+    min?: number;
+    placeholder?: string;
+    help?: string;
+}) => (
+    <div className="input-field">
+        <label>{label}</label>
+        <input
+            type="number"
+            min={min}
+            step={step}
+            placeholder={placeholder}
+            className="w-full border border-gray-300 rounded-md"
+            value={value ?? ''}
+            onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
+        />
+        {help && <p className="text-xs text-gray-400 mt-1">{help}</p>}
+    </div>
+);
+
 const OptNum = ({ label, value, onChange, step, hint }: { label: string; value: number | null | undefined; onChange: (v: number | null) => void; step?: string; hint?: string }) => (
     <div className="input-field">
         <label>{label}</label>
@@ -133,6 +168,50 @@ export default function DeliverySurgeSettings() {
     const [pricingStateId, setPricingStateId] = useState('');
     const [statePricing, setStatePricingForm] = useState<StatePricing>(emptyStatePricing);
     const [statePricingSaving, setStatePricingSaving] = useState(false);
+
+    // ---- all-India shop fees (stored in Platform Settings) ----
+    const [shopFees, setShopFees] = useState({ base: 25, baseKm: 2, perKm: 5, handling: 5 });
+    const [shopLoading, setShopLoading] = useState(true);
+    const [feesSaving, setFeesSaving] = useState(false);
+
+    const fetchShopFees = async () => {
+        setShopLoading(true);
+        try {
+            const d = (await getPlatformSettings())?.data || {};
+            setShopFees({
+                base: d.groceryDeliveryBaseFee ?? 25,
+                baseKm: d.groceryDeliveryBaseKm ?? 2,
+                perKm: d.groceryDeliveryPerKm ?? 5,
+                handling: d.groceryHandlingFee ?? 5,
+            });
+        } catch (error: any) {
+            message.error(error?.response?.data?.message || 'Failed to load shop delivery fees.');
+        }
+        setShopLoading(false);
+    };
+
+    // saves the food fees (surge settings doc) and the shop fees (platform settings) together
+    const handleSaveFees = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setFeesSaving(true);
+        try {
+            const [foodRes] = await Promise.all([
+                updateDeliverySurgeSettings(settings),
+                updatePlatformSettings({
+                    groceryDeliveryBaseFee: shopFees.base,
+                    groceryDeliveryBaseKm: shopFees.baseKm,
+                    groceryDeliveryPerKm: shopFees.perKm,
+                    groceryHandlingFee: shopFees.handling,
+                }),
+            ]);
+            if (foodRes?.data) setSettings(foodRes.data);
+            message.success('Delivery fees saved.');
+            fetchAudit();
+        } catch (error: any) {
+            message.error(error?.response?.data?.message || 'Failed to save delivery fees.');
+        }
+        setFeesSaving(false);
+    };
 
     const fetchStates = async () => {
         try {
@@ -214,7 +293,14 @@ export default function DeliverySurgeSettings() {
         fetchRideStatus();
         fetchAudit();
         fetchStates();
+        fetchShopFees();
     }, []);
+
+    // a link like /qdos/delivery-surge#all-india-fees scrolls to that section once loaded
+    useEffect(() => {
+        if (loading || shopLoading || !window.location.hash) return;
+        document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, [loading, shopLoading]);
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -222,7 +308,7 @@ export default function DeliverySurgeSettings() {
         try {
             const res = await updateDeliverySurgeSettings(settings);
             if (res?.data) setSettings(res.data);
-            message.success('Delivery surge settings saved.');
+            message.success('Surge settings saved.');
             fetchAudit();
         } catch (error: any) {
             message.error(error?.response?.data?.message || 'Failed to save settings.');
@@ -309,224 +395,238 @@ export default function DeliverySurgeSettings() {
         document.getElementById('city-override-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
+    // the surge tier a demand/supply ratio falls in (same rule as the backend)
+    const tierFor = (ratio: number) => {
+        const sorted = [...settings.thresholds].sort((a, b) => a.ratio - b.ratio);
+        let m = 1;
+        for (const t of sorted) if (ratio >= t.ratio) m = t.multiplier;
+        return Math.min(m, settings.maxMultiplier || m);
+    };
+    const exampleFood = feeFor(settings.baseDeliveryFee, settings.baseDeliveryKm ?? 0, settings.perKmDeliveryFee ?? 0, 3);
+    const exampleMult = tierFor(3);
+    let exampleSurgeFee = Math.round(exampleFood * exampleMult);
+    if (settings.maxAdditionalFee != null) exampleSurgeFee = Math.min(exampleSurgeFee, exampleFood + settings.maxAdditionalFee);
+
     return (
         <div className="grid gap-6">
+            {/* quick map of where every delivery charge lives */}
             <div className="panel">
-                <h2 className="text-lg font-semibold mb-1">Delivery Pricing (per km) &amp; Surge</h2>
-                <p className="text-sm text-gray-500 mb-4">
-                    One shared engine for both: a zone's live demand (active orders, or unmatched ride requests) outpacing its available riders drives the multiplier up — multiplied onto the flat delivery fee for food orders, or onto the computed trip fare for cab/parcel rides. Zones come from{' '}
+                <h2 className="text-lg font-semibold mb-1">Delivery Pricing</h2>
+                <p className="text-sm text-gray-500 mb-3">
+                    Every delivery charge is set on this page. Which rate an order uses: <b>city rate → state rate → all-India rate</b>. A blank field always means &quot;use the level above&quot;.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-sm">
+                    {[
+                        ['1. All-India fees', 'Food and shop per-km fees used everywhere', '#all-india-fees'],
+                        ['2. Surge', 'Extra charge at busy times (food delivery and rides only)', '#surge-panel'],
+                        ['3. State rates', 'A different rate for a whole state', '#state-pricing-panel'],
+                        ['4. City rates', 'A different rate for one city', '#city-override-panel'],
+                    ].map(([title, desc, href]) => (
+                        <a key={href} href={href} className="rounded-md border border-gray-200 p-3 hover:border-primary hover:bg-gray-50 dark:hover:bg-gray-800">
+                            <div className="font-medium">{title}</div>
+                            <div className="text-xs text-gray-500">{desc}</div>
+                        </a>
+                    ))}
+                </div>
+                <p className="text-xs text-gray-400 mt-3">
+                    Also related: delivery radius and the long-distance extra fee are in{' '}
+                    <a href="/qdos/settings" className="underline">
+                        Platform Settings
+                    </a>
+                    ; free delivery for one shop is in Shops → edit shop; ride fares are in{' '}
+                    <a href="/qdos/ride-fares" className="underline">
+                        Ride Fares
+                    </a>
+                    ; switching a service off in an area is in{' '}
                     <a href="/qdos/locations" className="underline">
                         Locations
                     </a>
-                    ; override thresholds/caps per-city there, or below in the live status tables. (Ride Fares&apos; old &quot;Max Surge Multiplier&quot; field is no longer used — this page replaces it for both order types.)
+                    .
+                </p>
+            </div>
+
+            {/* 1. all-India food + shop fees */}
+            <div className="panel" id="all-india-fees">
+                <h2 className="text-lg font-semibold mb-1">1. All-India delivery fees</h2>
+                <p className="text-sm text-gray-500 mb-4">
+                    Fee = base fee + ₹ per km for every started km after the included km (road distance). The customer pays it and the rider earns it.
                 </p>
 
-                {loading ? (
+                {loading || shopLoading ? (
                     <div className="text-gray-500">Loading...</div>
                 ) : (
-                    <form className="grid grid-cols-2 gap-4" onSubmit={handleSave}>
-                        <div className="input-field flex items-center gap-2 col-span-2">
-                            <input type="checkbox" checked={settings.enabled} onChange={(e) => setSettings({ ...settings, enabled: e.target.checked })} />
-                            <label>Surge pricing enabled globally</label>
-                        </div>
-
-                        <div className="col-span-2 rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4">
-                            <div className="col-span-3">
-                                <div className="font-medium">Food delivery fee — per km (all cities)</div>
-                                <p className="text-xs text-gray-500">
-                                    Customer pays this for delivery and the rider earns it. Base fee covers the first km, then ₹ per km after (by road). Surge multiplies it; the long-distance fee
-                                    (Platform Settings) is added on top. Set a different rate for one city in <b>City-Specific Overrides</b> below. Shop delivery rates are in Platform Settings → Grocery
-                                    delivery (and per city below).
-                                </p>
-                            </div>
-                            <div className="input-field">
-                                <label>Base fee (₹)</label>
-                                <input
-                                    type="number"
-                                    min={0}
-                                    className="w-full border border-gray-300 rounded-md"
-                                    value={settings.baseDeliveryFee}
-                                    onChange={(e) => setSettings({ ...settings, baseDeliveryFee: Number(e.target.value) })}
-                                />
-                            </div>
-                            <div className="input-field">
-                                <label>Km included in base fee</label>
-                                <input
-                                    type="number"
-                                    min={0}
-                                    step="0.5"
-                                    className="w-full border border-gray-300 rounded-md"
-                                    value={settings.baseDeliveryKm ?? 0}
-                                    onChange={(e) => setSettings({ ...settings, baseDeliveryKm: Number(e.target.value) })}
-                                />
-                            </div>
-                            <div className="input-field">
-                                <label>₹ per km after that</label>
-                                <input
-                                    type="number"
-                                    min={0}
-                                    className="w-full border border-gray-300 rounded-md"
-                                    value={settings.perKmDeliveryFee ?? 0}
-                                    onChange={(e) => setSettings({ ...settings, perKmDeliveryFee: Number(e.target.value) })}
-                                />
-                            </div>
-                            <div className="col-span-3">
-                                <FeeExamples base={settings.baseDeliveryFee} baseKm={settings.baseDeliveryKm ?? 0} perKm={settings.perKmDeliveryFee ?? 0} />
-                            </div>
-                            <div className="input-field">
-                                <label>Free delivery above item total (₹)</label>
-                                <input
-                                    type="number"
-                                    min={0}
+                    <form onSubmit={handleSaveFees} className="grid gap-4">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                            {/* food */}
+                            <div className="rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4 content-start">
+                                <div className="col-span-3">
+                                    <div className="font-medium">🍔 Food orders</div>
+                                    <p className="text-xs text-gray-500">Surge (section 2) can raise this at busy times.</p>
+                                </div>
+                                <NumInput label="Base fee (₹)" value={settings.baseDeliveryFee} onChange={(v) => setSettings({ ...settings, baseDeliveryFee: v ?? 0 })} />
+                                <NumInput label="Km included" step="0.5" value={settings.baseDeliveryKm ?? 0} onChange={(v) => setSettings({ ...settings, baseDeliveryKm: v ?? 0 })} />
+                                <NumInput label="₹ per km after" value={settings.perKmDeliveryFee ?? 0} onChange={(v) => setSettings({ ...settings, perKmDeliveryFee: v ?? 0 })} />
+                                <div className="col-span-3">
+                                    <FeeExamples base={settings.baseDeliveryFee} baseKm={settings.baseDeliveryKm ?? 0} perKm={settings.perKmDeliveryFee ?? 0} />
+                                </div>
+                                <NumInput
+                                    label="Free delivery above (₹)"
                                     placeholder="Off"
-                                    className="w-full border border-gray-300 rounded-md"
-                                    value={settings.freeDeliveryAbove ?? ''}
-                                    onChange={(e) => setSettings({ ...settings, freeDeliveryAbove: e.target.value === '' ? null : Number(e.target.value) })}
+                                    value={settings.freeDeliveryAbove ?? null}
+                                    onChange={(v) => setSettings({ ...settings, freeDeliveryAbove: v })}
                                 />
+                                <div className="col-span-2 text-xs text-gray-500 self-end pb-2">
+                                    <FreeDeliveryNote value={settings.freeDeliveryAbove} />
+                                </div>
                             </div>
-                            <div className="col-span-2 text-xs text-gray-500 self-end pb-2">
-                                <FreeDeliveryNote value={settings.freeDeliveryAbove} />
-                            </div>
-                        </div>
 
-                        <div className="input-field">
-                            <label>Max Multiplier</label>
-                            <input
-                                type="number"
-                                min={1}
-                                step="0.1"
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.maxMultiplier}
-                                onChange={(e) => setSettings({ ...settings, maxMultiplier: Number(e.target.value) })}
-                            />
-                        </div>
-
-                        <div className="input-field">
-                            <label>Max Additional Fee (₹, blank = no cap)</label>
-                            <input
-                                type="number"
-                                min={0}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.maxAdditionalFee ?? ''}
-                                onChange={(e) => setSettings({ ...settings, maxAdditionalFee: e.target.value === '' ? null : Number(e.target.value) })}
-                            />
-                        </div>
-
-                        <div className="input-field">
-                            <label>Minimum Demand For Surge (active orders)</label>
-                            <input
-                                type="number"
-                                min={0}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.minDemandForSurge}
-                                onChange={(e) => setSettings({ ...settings, minDemandForSurge: Number(e.target.value) })}
-                            />
-                        </div>
-
-                        <div className="input-field">
-                            <label>Rolling Demand Window (minutes)</label>
-                            <input
-                                type="number"
-                                min={1}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.rollingWindowMinutes}
-                                onChange={(e) => setSettings({ ...settings, rollingWindowMinutes: Number(e.target.value) })}
-                            />
-                        </div>
-
-                        <div className="input-field">
-                            <label>Rider Location Freshness (minutes)</label>
-                            <input
-                                type="number"
-                                min={1}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.riderFreshnessMinutes}
-                                onChange={(e) => setSettings({ ...settings, riderFreshnessMinutes: Number(e.target.value) })}
-                            />
-                        </div>
-
-                        <div className="input-field">
-                            <label>Stability Period (minutes, hysteresis)</label>
-                            <input
-                                type="number"
-                                min={0}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.stabilityPeriodMinutes}
-                                onChange={(e) => setSettings({ ...settings, stabilityPeriodMinutes: Number(e.target.value) })}
-                            />
-                        </div>
-
-                        <div className="input-field">
-                            <label>Quote Validity (seconds)</label>
-                            <input
-                                type="number"
-                                min={30}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.quoteValiditySeconds}
-                                onChange={(e) => setSettings({ ...settings, quoteValiditySeconds: Number(e.target.value) })}
-                            />
-                        </div>
-
-                        <div className="input-field">
-                            <label>Recompute Interval (seconds, informational — actual cron is fixed at 2 min)</label>
-                            <input
-                                type="number"
-                                min={30}
-                                className="w-full border border-gray-300 rounded-md"
-                                value={settings.updateIntervalSeconds}
-                                onChange={(e) => setSettings({ ...settings, updateIntervalSeconds: Number(e.target.value) })}
-                            />
-                        </div>
-
-                        <div className="col-span-2 border-t pt-4">
-                            <div className="flex items-center justify-between mb-2">
-                                <label className="font-medium">Demand/Supply Ratio Thresholds</label>
-                                <button type="button" className="text-xs underline text-blue-600" onClick={addThreshold}>
-                                    + Add tier
-                                </button>
-                            </div>
-                            <div className="grid gap-2">
-                                {settings.thresholds.map((t, i) => (
-                                    <div key={i} className="flex items-center gap-2">
-                                        <span className="text-xs text-gray-500 w-20">Ratio ≥</span>
-                                        <input
-                                            type="number"
-                                            step="0.1"
-                                            className="w-24 border border-gray-300 rounded-md"
-                                            value={t.ratio}
-                                            onChange={(e) => updateThreshold(i, 'ratio', Number(e.target.value))}
-                                        />
-                                        <span className="text-xs text-gray-500">→ multiplier</span>
-                                        <input
-                                            type="number"
-                                            step="0.1"
-                                            min={1}
-                                            className="w-24 border border-gray-300 rounded-md"
-                                            value={t.multiplier}
-                                            onChange={(e) => updateThreshold(i, 'multiplier', Number(e.target.value))}
-                                        />
-                                        <button type="button" className="text-xs text-red-600 underline" onClick={() => removeThreshold(i)}>
-                                            Remove
-                                        </button>
-                                    </div>
-                                ))}
+                            {/* shop */}
+                            <div className="rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4 content-start">
+                                <div className="col-span-3">
+                                    <div className="font-medium">🛒 Shop (grocery) orders</div>
+                                    <p className="text-xs text-gray-500">No surge on shop orders.</p>
+                                </div>
+                                <NumInput label="Base fee (₹)" value={shopFees.base} onChange={(v) => setShopFees({ ...shopFees, base: v ?? 0 })} />
+                                <NumInput label="Km included" step="0.5" value={shopFees.baseKm} onChange={(v) => setShopFees({ ...shopFees, baseKm: v ?? 0 })} />
+                                <NumInput label="₹ per km after" value={shopFees.perKm} onChange={(v) => setShopFees({ ...shopFees, perKm: v ?? 0 })} />
+                                <div className="col-span-3">
+                                    <FeeExamples base={shopFees.base} baseKm={shopFees.baseKm} perKm={shopFees.perKm} />
+                                </div>
+                                <NumInput label="Handling fee (₹)" value={shopFees.handling} onChange={(v) => setShopFees({ ...shopFees, handling: v ?? 0 })} />
+                                <div className="col-span-2 text-xs text-gray-500 self-end pb-2">
+                                    Flat charge on every shop order, kept by Qdos (not the rider). Free delivery is set per shop in <b>Shops → edit shop</b>.
+                                </div>
                             </div>
                         </div>
-
-                        <div className="col-span-2">
-                            <button disabled={saving} className="submit-btn" type="submit">
-                                {saving ? 'Wait...' : 'Save Settings'}
+                        <p className="text-xs text-gray-400">
+                            Long orders: past the &quot;normal delivery&quot; distance a long-distance extra fee is added on top (set in Platform Settings). It&apos;s charged even with free delivery.
+                        </p>
+                        <div>
+                            <button disabled={feesSaving} className="submit-btn" type="submit">
+                                {feesSaving ? 'Wait...' : 'Save delivery fees'}
                             </button>
                         </div>
                     </form>
                 )}
             </div>
 
-            <div className="panel">
-                <h2 className="text-lg font-semibold mb-1">State-Wide Pricing</h2>
+            {/* 2. surge */}
+            <div className="panel" id="surge-panel">
+                <h2 className="text-lg font-semibold mb-1">2. Surge (busy-time pricing)</h2>
                 <p className="text-sm text-gray-500 mb-4">
-                    Per-km delivery rates for a whole state. Order used for every order: <b>city rate → state rate → global rate</b> (above / Platform Settings). Leave a field blank to use the
-                    global value. Places outside every city zone use the state of the nearest city. To switch a service off in a state, use{' '}
+                    When an area has many orders and few free riders, the food delivery fee and ride fares go up. Shop orders never surge. Busy-ness = active orders ÷ free riders in that city&apos;s zone,
+                    recalculated every 2 minutes.
+                </p>
+
+                {loading ? (
+                    <div className="text-gray-500">Loading...</div>
+                ) : (
+                    <form className="grid grid-cols-1 md:grid-cols-2 gap-4" onSubmit={handleSave}>
+                        <label className="flex items-center gap-2 md:col-span-2 cursor-pointer">
+                            <input type="checkbox" checked={settings.enabled} onChange={(e) => setSettings({ ...settings, enabled: e.target.checked })} />
+                            <span className="font-medium">Surge is on</span>
+                            <span className="text-xs text-gray-500">(untick to always charge the normal fee everywhere)</span>
+                        </label>
+
+                        <div className="md:col-span-2 font-medium text-sm mt-2">Limits</div>
+                        <NumInput label="Highest multiplier (×)" step="0.1" min={1} value={settings.maxMultiplier} help="2 = the fee can at most double." onChange={(v) => setSettings({ ...settings, maxMultiplier: v ?? 1 })} />
+                        <NumInput
+                            label="Most surge can add (₹)"
+                            placeholder="No limit"
+                            value={settings.maxAdditionalFee ?? null}
+                            help="Blank = no ₹ limit, only the multiplier."
+                            onChange={(v) => setSettings({ ...settings, maxAdditionalFee: v })}
+                        />
+
+                        <div className="md:col-span-2 font-medium text-sm mt-2">When surge starts</div>
+                        <NumInput label="Minimum active orders" value={settings.minDemandForSurge} help="No surge in an area with fewer active orders than this." onChange={(v) => setSettings({ ...settings, minDemandForSurge: v ?? 0 })} />
+                        <NumInput label="Count orders from the last (minutes)" min={1} value={settings.rollingWindowMinutes} help="Older orders aren't counted as demand." onChange={(v) => setSettings({ ...settings, rollingWindowMinutes: v ?? 1 })} />
+                        <NumInput
+                            label="Rider counts as free if GPS seen in last (minutes)"
+                            min={1}
+                            value={settings.riderFreshnessMinutes}
+                            help="Riders who stopped sending location aren't counted."
+                            onChange={(v) => setSettings({ ...settings, riderFreshnessMinutes: v ?? 1 })}
+                        />
+                        <NumInput
+                            label="Hold a surge level for (minutes)"
+                            value={settings.stabilityPeriodMinutes}
+                            help="Stops the price jumping up and down every few minutes."
+                            onChange={(v) => setSettings({ ...settings, stabilityPeriodMinutes: v ?? 0 })}
+                        />
+                        <NumInput
+                            label="Checkout price locked for (seconds)"
+                            min={30}
+                            value={settings.quoteValiditySeconds}
+                            help="The price a customer sees won't change for this long."
+                            onChange={(v) => setSettings({ ...settings, quoteValiditySeconds: v ?? 30 })}
+                        />
+
+                        <div className="md:col-span-2 border-t pt-4">
+                            <div className="flex items-center justify-between mb-1">
+                                <span className="font-medium text-sm">Surge levels</span>
+                                <button type="button" className="text-xs underline text-blue-600" onClick={addThreshold}>
+                                    + Add level
+                                </button>
+                            </div>
+                            <p className="text-xs text-gray-500 mb-2">Busy-ness = active orders ÷ free riders. The highest level reached applies.</p>
+                            <table className="text-sm">
+                                <thead>
+                                    <tr className="text-xs text-gray-500 text-left">
+                                        <th className="pr-3 pb-1 font-normal">When busy-ness is at least</th>
+                                        <th className="pr-3 pb-1 font-normal">Multiply fee by</th>
+                                        <th className="pb-1 font-normal">Means</th>
+                                        <th />
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {settings.thresholds.map((t, i) => (
+                                        <tr key={i}>
+                                            <td className="pr-3 py-1">
+                                                <input type="number" step="0.1" className="w-24 border border-gray-300 rounded-md" value={t.ratio} onChange={(e) => updateThreshold(i, 'ratio', Number(e.target.value))} />
+                                            </td>
+                                            <td className="pr-3 py-1">
+                                                <input
+                                                    type="number"
+                                                    step="0.1"
+                                                    min={1}
+                                                    className="w-24 border border-gray-300 rounded-md"
+                                                    value={t.multiplier}
+                                                    onChange={(e) => updateThreshold(i, 'multiplier', Number(e.target.value))}
+                                                />
+                                            </td>
+                                            <td className="pr-3 py-1 text-xs text-gray-500">
+                                                {t.multiplier <= 1 ? 'no surge' : `₹${exampleFood} → ₹${Math.round(exampleFood * Math.min(t.multiplier, settings.maxMultiplier || t.multiplier))}`}
+                                            </td>
+                                            <td className="py-1">
+                                                <button type="button" className="text-xs text-red-600 underline" onClick={() => removeThreshold(i)}>
+                                                    Remove
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            <p className="text-xs text-gray-500 mt-2">
+                                Example: 6 active orders and 2 free riders → busy-ness 3 → ×{exampleMult} → a ₹{exampleFood} food delivery fee becomes ₹{settings.enabled ? exampleSurgeFee : exampleFood}
+                                {settings.enabled ? '' : ' (surge is off)'}.
+                            </p>
+                        </div>
+
+                        <div className="md:col-span-2">
+                            <button disabled={saving} className="submit-btn" type="submit">
+                                {saving ? 'Wait...' : 'Save surge settings'}
+                            </button>
+                        </div>
+                    </form>
+                )}
+            </div>
+
+            <div className="panel" id="state-pricing-panel">
+                <h2 className="text-lg font-semibold mb-1">3. State rates</h2>
+                <p className="text-sm text-gray-500 mb-4">
+                    Give a whole state its own delivery fees. Leave a field blank to use the all-India fee (shown greyed in the box). A city rate (section 4) beats the state rate. To switch a
+                    service off in a state, use{' '}
                     <a href="/qdos/locations" className="underline">
                         Locations
                     </a>
@@ -553,7 +653,7 @@ export default function DeliverySurgeSettings() {
                 {pricingStateId && (
                     <form className="grid gap-4" onSubmit={handleSaveStatePricing}>
                         <div className="rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4">
-                            <div className="col-span-3 font-medium">Food delivery — per km</div>
+                            <div className="col-span-3 font-medium">🍔 Food orders</div>
                             <OptNum label="Base fee (₹)" value={statePricing.baseDeliveryFee} hint={`Global ₹${settings.baseDeliveryFee}`} onChange={(v) => setStatePricingForm({ ...statePricing, baseDeliveryFee: v })} />
                             <OptNum
                                 label="Km included in base fee"
@@ -583,22 +683,30 @@ export default function DeliverySurgeSettings() {
                             </div>
                         </div>
                         <div className="rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4">
-                            <div className="col-span-3 font-medium">Shop (grocery) delivery — per km</div>
-                            <OptNum label="Base fee (₹)" value={statePricing.shopBaseFee} onChange={(v) => setStatePricingForm({ ...statePricing, shopBaseFee: v })} />
-                            <OptNum label="Km included in base fee" step="0.5" value={statePricing.shopBaseKm} onChange={(v) => setStatePricingForm({ ...statePricing, shopBaseKm: v })} />
-                            <OptNum label="₹ per km after that" value={statePricing.shopPerKm} onChange={(v) => setStatePricingForm({ ...statePricing, shopPerKm: v })} />
-                            {statePricing.shopBaseFee != null && statePricing.shopBaseKm != null && statePricing.shopPerKm != null && (
-                                <div className="col-span-3">
-                                    <FeeExamples base={statePricing.shopBaseFee} baseKm={statePricing.shopBaseKm} perKm={statePricing.shopPerKm} />
-                                </div>
-                            )}
+                            <div className="col-span-3 font-medium">🛒 Shop (grocery) orders</div>
+                            <OptNum label="Base fee (₹)" value={statePricing.shopBaseFee} hint={`All-India ₹${shopFees.base}`} onChange={(v) => setStatePricingForm({ ...statePricing, shopBaseFee: v })} />
+                            <OptNum
+                                label="Km included in base fee"
+                                step="0.5"
+                                value={statePricing.shopBaseKm}
+                                hint={`All-India ${shopFees.baseKm} km`}
+                                onChange={(v) => setStatePricingForm({ ...statePricing, shopBaseKm: v })}
+                            />
+                            <OptNum label="₹ per km after that" value={statePricing.shopPerKm} hint={`All-India ₹${shopFees.perKm}`} onChange={(v) => setStatePricingForm({ ...statePricing, shopPerKm: v })} />
+                            <div className="col-span-3">
+                                <FeeExamples
+                                    base={statePricing.shopBaseFee ?? shopFees.base}
+                                    baseKm={statePricing.shopBaseKm ?? shopFees.baseKm}
+                                    perKm={statePricing.shopPerKm ?? shopFees.perKm}
+                                />
+                            </div>
                         </div>
                         <div className="flex gap-3">
                             <button disabled={statePricingSaving} className="submit-btn" type="submit">
-                                {statePricingSaving ? 'Wait...' : 'Save State Pricing'}
+                                {statePricingSaving ? 'Wait...' : 'Save state rates'}
                             </button>
                             <button type="button" className="text-xs underline text-gray-500" onClick={() => setStatePricingForm(emptyStatePricing)}>
-                                Clear all (use global)
+                                Clear all (use all-India fees)
                             </button>
                         </div>
                     </form>
@@ -606,10 +714,9 @@ export default function DeliverySurgeSettings() {
             </div>
 
             <div className="panel" id="city-override-panel">
-                <h2 className="text-lg font-semibold mb-1">City-Specific Overrides</h2>
+                <h2 className="text-lg font-semibold mb-1">4. City rates</h2>
                 <p className="text-sm text-gray-500 mb-4">
-                    Set a city&apos;s own per-km delivery rates (food and shop) and surge limits — e.g. a different rate for Himachal cities. Leave a field blank to inherit the global value.
-                    Cities come from{' '}
+                    Give one city its own delivery fees and surge limits. Leave a field blank to use the state rate, or the all-India fee if the state has none. Cities come from{' '}
                     <a href="/qdos/locations" className="underline">
                         Locations
                     </a>{' '}
@@ -660,7 +767,7 @@ export default function DeliverySurgeSettings() {
                             </div>
                             <div className="flex gap-3">
                                 <button type="button" className="text-xs underline text-gray-500" onClick={clearOverride}>
-                                    Reset all to inherit global
+                                    Clear all
                                 </button>
                                 <button type="button" className="text-xs underline text-red-600" onClick={() => setSelectedCity(null)}>
                                     Close
@@ -669,22 +776,22 @@ export default function DeliverySurgeSettings() {
                         </div>
 
                         <div className="input-field">
-                            <label>Surge Enabled For This City</label>
+                            <label>Surge in this city</label>
                             <select
                                 className="w-full border border-gray-300 rounded-md"
                                 value={cityOverride.enabled === null || cityOverride.enabled === undefined ? '' : String(cityOverride.enabled)}
                                 onChange={(e) => setCityOverride({ ...cityOverride, enabled: e.target.value === '' ? null : e.target.value === 'true' })}
                             >
-                                <option value="">Inherit global</option>
-                                <option value="true">Enabled</option>
-                                <option value="false">Disabled</option>
+                                <option value="">Same as all-India ({settings.enabled ? 'on' : 'off'})</option>
+                                <option value="true">On</option>
+                                <option value="false">Off</option>
                             </select>
                         </div>
 
                         <div className="col-span-2 rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4">
                             <div className="col-span-3">
-                                <div className="font-medium">Food delivery in {selectedCity.name} — per km</div>
-                                <p className="text-xs text-gray-500">Customer fee = rider earning. Blank = use the global value.</p>
+                                <div className="font-medium">🍔 Food orders in {selectedCity.name}</div>
+                                <p className="text-xs text-gray-500">Blank = use the state or all-India fee (shown greyed).</p>
                             </div>
                             <OptNum label="Base fee (₹)" value={cityOverride.baseDeliveryFee} hint={`Global ₹${settings.baseDeliveryFee}`} onChange={(v) => setCityOverride({ ...cityOverride, baseDeliveryFee: v })} />
                             <OptNum
@@ -717,50 +824,48 @@ export default function DeliverySurgeSettings() {
 
                         <div className="col-span-2 rounded-md border border-gray-200 p-4 grid grid-cols-3 gap-4">
                             <div className="col-span-3">
-                                <div className="font-medium">Shop (grocery) delivery in {selectedCity.name} — per km</div>
-                                <p className="text-xs text-gray-500">Customer fee = rider earning. Blank = use the global Grocery delivery values from Platform Settings.</p>
+                                <div className="font-medium">🛒 Shop (grocery) orders in {selectedCity.name}</div>
+                                <p className="text-xs text-gray-500">Blank = use the state or all-India fee (shown greyed).</p>
                             </div>
-                            <OptNum label="Base fee (₹)" value={cityOverride.shopBaseFee} onChange={(v) => setCityOverride({ ...cityOverride, shopBaseFee: v })} />
-                            <OptNum label="Km included in base fee" step="0.5" value={cityOverride.shopBaseKm} onChange={(v) => setCityOverride({ ...cityOverride, shopBaseKm: v })} />
-                            <OptNum label="₹ per km after that" value={cityOverride.shopPerKm} onChange={(v) => setCityOverride({ ...cityOverride, shopPerKm: v })} />
-                            {cityOverride.shopBaseFee != null && cityOverride.shopBaseKm != null && cityOverride.shopPerKm != null && (
-                                <div className="col-span-3">
-                                    <FeeExamples base={cityOverride.shopBaseFee} baseKm={cityOverride.shopBaseKm} perKm={cityOverride.shopPerKm} />
-                                </div>
-                            )}
+                            <OptNum label="Base fee (₹)" value={cityOverride.shopBaseFee} hint={`All-India ₹${shopFees.base}`} onChange={(v) => setCityOverride({ ...cityOverride, shopBaseFee: v })} />
+                            <OptNum label="Km included in base fee" step="0.5" value={cityOverride.shopBaseKm} hint={`All-India ${shopFees.baseKm} km`} onChange={(v) => setCityOverride({ ...cityOverride, shopBaseKm: v })} />
+                            <OptNum label="₹ per km after that" value={cityOverride.shopPerKm} hint={`All-India ₹${shopFees.perKm}`} onChange={(v) => setCityOverride({ ...cityOverride, shopPerKm: v })} />
                         </div>
 
-                        <div className="col-span-2 font-medium">Surge in {selectedCity.name}</div>
+                        <div className="col-span-2 font-medium">⚡ Surge in {selectedCity.name}</div>
 
                         <div className="input-field">
-                            <label>Max Multiplier (blank = inherit)</label>
+                            <label>Highest multiplier (×)</label>
                             <input
                                 type="number"
                                 min={1}
                                 step="0.1"
                                 className="w-full border border-gray-300 rounded-md"
+                                placeholder={`All-India ${settings.maxMultiplier}×`}
                                 value={cityOverride.maxMultiplier ?? ''}
                                 onChange={(e) => setCityOverride({ ...cityOverride, maxMultiplier: e.target.value === '' ? null : Number(e.target.value) })}
                             />
                         </div>
 
                         <div className="input-field">
-                            <label>Max Additional Fee (₹, blank = inherit)</label>
+                            <label>Most surge can add (₹)</label>
                             <input
                                 type="number"
                                 min={0}
                                 className="w-full border border-gray-300 rounded-md"
+                                placeholder={settings.maxAdditionalFee != null ? `All-India ₹${settings.maxAdditionalFee}` : 'All-India: no limit'}
                                 value={cityOverride.maxAdditionalFee ?? ''}
                                 onChange={(e) => setCityOverride({ ...cityOverride, maxAdditionalFee: e.target.value === '' ? null : Number(e.target.value) })}
                             />
                         </div>
 
                         <div className="input-field">
-                            <label>Minimum Demand For Surge (blank = inherit)</label>
+                            <label>Minimum active orders</label>
                             <input
                                 type="number"
                                 min={0}
                                 className="w-full border border-gray-300 rounded-md"
+                                placeholder={`All-India ${settings.minDemandForSurge}`}
                                 value={cityOverride.minDemandForSurge ?? ''}
                                 onChange={(e) => setCityOverride({ ...cityOverride, minDemandForSurge: e.target.value === '' ? null : Number(e.target.value) })}
                             />
@@ -768,12 +873,12 @@ export default function DeliverySurgeSettings() {
 
                         <div className="col-span-2">
                             <button disabled={overrideSaving} className="submit-btn" type="submit">
-                                {overrideSaving ? 'Wait...' : 'Save Override'}
+                                {overrideSaving ? 'Wait...' : 'Save city rates'}
                             </button>
                         </div>
                     </form>
                 ) : (
-                    <div className="text-sm text-gray-400">Search for a city above to view or edit its override.</div>
+                    <div className="text-sm text-gray-400">Search for a city above to view or edit its rates.</div>
                 )}
             </div>
 
