@@ -246,6 +246,8 @@ export interface StatePricing {
     baseDeliveryFee?: number | null;
     baseDeliveryKm?: number | null;
     perKmDeliveryFee?: number | null;
+    // food: free delivery once the item total reaches this (0 = none here, null = inherit)
+    freeDeliveryAbove?: number | null;
     shopBaseFee?: number | null;
     shopBaseKm?: number | null;
     shopPerKm?: number | null;
@@ -316,6 +318,9 @@ export interface DeliverySurgeSettings {
     // then perKmDeliveryFee per started km. The rider earns this fee.
     baseDeliveryKm?: number;
     perKmDeliveryFee?: number;
+    // food: delivery is free for the customer once the item total reaches
+    // this (null = never). Rider still paid the full fee; Qdos covers it.
+    freeDeliveryAbove?: number | null;
     // no longer used (rider now earns the delivery fee) — still returned
     riderBaseFare?: number;
     riderPerKmRate?: number;
@@ -341,6 +346,8 @@ export interface CitySurgeOverride {
     // per-km delivery pricing for this city (null = global)
     baseDeliveryKm?: number | null;
     perKmDeliveryFee?: number | null;
+    // food: free delivery once the item total reaches this (0 = none here, null = inherit)
+    freeDeliveryAbove?: number | null;
     shopBaseFee?: number | null;
     shopBaseKm?: number | null;
     shopPerKm?: number | null;
@@ -392,8 +399,10 @@ export interface Advertisement {
     linkUrl?: string;
     // linked offer — populated in the admin list
     coupon?: AdvertisementCoupon | null;
-    // false = the app is hiding it because the linked offer ended
+    // false = the app is hiding it: the linked offer ended (ENDED) or the
+    // promo wallet can't pay for this Qdos-funded offer (WALLET)
     couponUsable?: boolean | null;
+    couponHiddenReason?: 'ENDED' | 'WALLET' | null;
     displayOrder: number;
     isActive: boolean;
     startDate?: string | null;

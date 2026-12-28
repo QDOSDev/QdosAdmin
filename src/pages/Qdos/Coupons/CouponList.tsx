@@ -22,6 +22,10 @@ const emptyForm = {
     fundedBy: 'PLATFORM' as 'PLATFORM' | 'RESTAURANT' | 'SHARED',
     platformSharePercent: 50,
     usageLimit: 0,
+    // per-customer rules (0 = none) — checked for every food / ride booking
+    perUserLimit: 0,
+    perUserPeriod: 'LIFETIME' as 'LIFETIME' | 'DAY' | 'WEEK' | 'MONTH',
+    cooldownHours: 0,
     validFrom: '',
     validUntil: '',
     isActive: true,
@@ -33,6 +37,18 @@ const toDateInput = (d?: string | Date) => {
     if (!d) return '';
     const x = new Date(d);
     return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+};
+
+// plain-English preview of the per-customer rules, shown under the fields
+const customerRuleSummary = (f: { perUserLimit: number; perUserPeriod: string; cooldownHours: number }) => {
+    const parts: string[] = [];
+    if (f.perUserLimit > 0) {
+        const per = ({ DAY: ' per day', WEEK: ' per week', MONTH: ' per month' } as Record<string, string>)[f.perUserPeriod] || '';
+        parts.push(`${f.perUserLimit === 1 ? 'Once' : `${f.perUserLimit} times`} per customer${per}`);
+    }
+    if (f.cooldownHours > 0) parts.push(`usable again ${f.cooldownHours} hour${f.cooldownHours === 1 ? '' : 's'} after each use`);
+    if (!parts.length) return 'No per-customer limit — a customer can use it on every order.';
+    return parts.join(', ') + '.';
 };
 
 const isExpired = (c: any) => !!c.validUntil && new Date(c.validUntil) < new Date();
@@ -59,12 +75,15 @@ export default function CouponList() {
     const [isSubmitting, setIsSubmitting] = useState(false);
     // the coupon being edited had expired (so it was switched off automatically)
     const [expiredOn, setExpiredOn] = useState<string | null>(null);
+    // promo wallet vs Qdos-funded coupons the app is hiding because it's short
+    const [promoWallet, setPromoWallet] = useState<{ balance: number; hiddenCoupons: { code: string; walletNeeded: number }[] } | null>(null);
 
     const fetchList = async (page = 1) => {
         setLoading(true);
         try {
             const res = await getCoupons({ page, limit: 10 });
             setList(res?.coupons || []);
+            setPromoWallet(res?.promoWallet || null);
             setCurrentPage(res?.pagination?.page ?? res?.pagination?.currentPage ?? page);
             setTotalPages(res?.pagination?.totalPages ?? res?.pagination?.pages ?? 1);
         } catch (error: any) {
@@ -109,6 +128,9 @@ export default function CouponList() {
             fundedBy: coupon.fundedBy || 'PLATFORM',
             platformSharePercent: coupon.platformSharePercent ?? 50,
             usageLimit: coupon.usageLimit || 0,
+            perUserLimit: coupon.perUserLimit || 0,
+            perUserPeriod: coupon.perUserPeriod || 'LIFETIME',
+            cooldownHours: coupon.cooldownHours || 0,
             validFrom: toDateInput(coupon.validFrom),
             validUntil: toDateInput(coupon.validUntil),
             isActive: isExpired(coupon) ? false : coupon.isActive ?? true,
@@ -164,6 +186,26 @@ export default function CouponList() {
                     + New Coupon
                 </button>
             </div>
+
+            {promoWallet && (
+                <div
+                    className={`mb-4 rounded-md border p-3 text-sm ${
+                        promoWallet.hiddenCoupons.length ? 'border-red-200 bg-red-50 text-red-700' : 'border-gray-200 bg-gray-50 text-gray-600'
+                    }`}
+                >
+                    Qdos promo wallet: <b>₹{promoWallet.balance}</b>. Qdos-funded and shared discounts are paid from it.
+                    {promoWallet.hiddenCoupons.length > 0 && (
+                        <>
+                            {' '}
+                            The app is <b>hiding</b> these live coupons (and their banners) until the wallet can cover them:{' '}
+                            {promoWallet.hiddenCoupons.map((h) => `${h.code} (needs ₹${h.walletNeeded})`).join(', ')}.{' '}
+                            <a href="/qdos/wallet" className="underline font-medium">
+                                Top up the wallet
+                            </a>
+                        </>
+                    )}
+                </div>
+            )}
 
             <div className="table-wrapper overflow-x-auto">
                 <table className="data-table w-full">
@@ -221,6 +263,9 @@ export default function CouponList() {
                                                     {c.fundedBy === 'RESTAURANT' ? 'Restaurant' : c.fundedBy === 'SHARED' ? 'Shared' : 'Qdos'}
                                                 </span>
                                                 {c.fundedBy === 'SHARED' && <div className="text-xs text-gray-400 mt-1">{c.platformSharePercent}% Qdos</div>}
+                                                {c.walletCanCover === false && c.isActive && !isExpired(c) && (
+                                                    <div className="text-xs text-red-500 mt-1">Wallet too low — hidden in app</div>
+                                                )}
                                             </>
                                         )}
                                     </td>
@@ -440,13 +485,62 @@ export default function CouponList() {
                                         />
                                     </div>
                                     <div className="input-field">
-                                        <label>Usage Limit</label>
+                                        <label>Total Usage Limit</label>
                                         <input
                                             type="number"
+                                            min={0}
                                             className="w-full border border-gray-300 rounded-md"
                                             value={formData.usageLimit}
                                             onChange={(e) => setFormData({ ...formData, usageLimit: Number(e.target.value) })}
                                         />
+                                        <p className="text-xs text-gray-400 mt-1">Uses by all customers together. 0 = unlimited.</p>
+                                    </div>
+                                    <div className="col-span-2 rounded-md border border-gray-200 p-3">
+                                        <p className="font-semibold text-sm">Per-customer limits</p>
+                                        <p className="text-xs text-gray-500 mb-3">
+                                            Stop one customer reusing the offer, like Zomato / Ola / Rapido. Cancelled orders and rides give the use back.
+                                        </p>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div className="input-field">
+                                                <label>Uses per customer</label>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    step={1}
+                                                    className="w-full border border-gray-300 rounded-md"
+                                                    value={formData.perUserLimit}
+                                                    onChange={(e) => setFormData({ ...formData, perUserLimit: Math.max(0, Math.floor(Number(e.target.value))) })}
+                                                />
+                                                <p className="text-xs text-gray-400 mt-1">0 = no limit per customer.</p>
+                                            </div>
+                                            <div className="input-field">
+                                                <label>Per</label>
+                                                <select
+                                                    className="w-full border border-gray-300 rounded-md"
+                                                    value={formData.perUserPeriod}
+                                                    disabled={!formData.perUserLimit}
+                                                    onChange={(e) => setFormData({ ...formData, perUserPeriod: e.target.value as any })}
+                                                >
+                                                    <option value="LIFETIME">Ever (whole coupon life)</option>
+                                                    <option value="DAY">Day</option>
+                                                    <option value="WEEK">Week (Mon–Sun)</option>
+                                                    <option value="MONTH">Month</option>
+                                                </select>
+                                            </div>
+                                            <div className="input-field">
+                                                <label>Wait between uses (hours)</label>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    step="0.5"
+                                                    className="w-full border border-gray-300 rounded-md"
+                                                    value={formData.cooldownHours}
+                                                    onChange={(e) => setFormData({ ...formData, cooldownHours: Math.max(0, Number(e.target.value)) })}
+                                                />
+                                                <p className="text-xs text-gray-400 mt-1">e.g. 4 = usable again 4 hours after each use. 0 = no wait.</p>
+                                            </div>
+                                        </div>
+                                        <p className="text-xs text-blue-600 mt-2">{customerRuleSummary(formData)}</p>
                                     </div>
                                     <div className="input-field">
                                         <label>

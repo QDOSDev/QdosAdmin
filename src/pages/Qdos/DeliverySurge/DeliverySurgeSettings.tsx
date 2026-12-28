@@ -21,6 +21,7 @@ const emptyStatePricing: StatePricing = {
     baseDeliveryFee: null,
     baseDeliveryKm: null,
     perKmDeliveryFee: null,
+    freeDeliveryAbove: null,
     shopBaseFee: null,
     shopBaseKm: null,
     shopPerKm: null,
@@ -31,6 +32,7 @@ const emptyOverride: CitySurgeOverride = {
     baseDeliveryFee: null,
     baseDeliveryKm: null,
     perKmDeliveryFee: null,
+    freeDeliveryAbove: null,
     shopBaseFee: null,
     shopBaseKm: null,
     shopPerKm: null,
@@ -44,6 +46,7 @@ const emptySettings: SettingsType = {
     baseDeliveryFee: 20,
     baseDeliveryKm: 0,
     perKmDeliveryFee: 0,
+    freeDeliveryAbove: null,
     rollingWindowMinutes: 15,
     riderFreshnessMinutes: 10,
     updateIntervalSeconds: 120,
@@ -72,6 +75,16 @@ const FeeExamples = ({ base, baseKm, perKm }: { base: number; baseKm: number; pe
 );
 
 // a nullable number input: blank = inherit global
+// what the free-delivery setting means, in plain words
+const FreeDeliveryNote = ({ value }: { value?: number | null }) =>
+    value ? (
+        <span>
+            Orders with item total <b>₹{value} or more</b> get free delivery. The rider is still paid the full fee (Qdos covers it); the long-distance fee is still charged. A state or city can set its own below.
+        </span>
+    ) : (
+        <span>Off: customers always pay the delivery fee. Enter an amount (e.g. 199) to give free delivery above it.</span>
+    );
+
 const OptNum = ({ label, value, onChange, step, hint }: { label: string; value: number | null | undefined; onChange: (v: number | null) => void; step?: string; hint?: string }) => (
     <div className="input-field">
         <label>{label}</label>
@@ -360,6 +373,20 @@ export default function DeliverySurgeSettings() {
                             <div className="col-span-3">
                                 <FeeExamples base={settings.baseDeliveryFee} baseKm={settings.baseDeliveryKm ?? 0} perKm={settings.perKmDeliveryFee ?? 0} />
                             </div>
+                            <div className="input-field">
+                                <label>Free delivery above item total (₹)</label>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    placeholder="Off"
+                                    className="w-full border border-gray-300 rounded-md"
+                                    value={settings.freeDeliveryAbove ?? ''}
+                                    onChange={(e) => setSettings({ ...settings, freeDeliveryAbove: e.target.value === '' ? null : Number(e.target.value) })}
+                                />
+                            </div>
+                            <div className="col-span-2 text-xs text-gray-500 self-end pb-2">
+                                <FreeDeliveryNote value={settings.freeDeliveryAbove} />
+                            </div>
                         </div>
 
                         <div className="input-field">
@@ -541,6 +568,12 @@ export default function DeliverySurgeSettings() {
                                 hint={`Global ₹${settings.perKmDeliveryFee ?? 0}`}
                                 onChange={(v) => setStatePricingForm({ ...statePricing, perKmDeliveryFee: v })}
                             />
+                            <OptNum
+                                label="Free delivery above (₹)"
+                                value={statePricing.freeDeliveryAbove}
+                                hint={settings.freeDeliveryAbove ? `Global ₹${settings.freeDeliveryAbove} · 0 = none in this state` : 'Global: off · 0 = none in this state'}
+                                onChange={(v) => setStatePricingForm({ ...statePricing, freeDeliveryAbove: v })}
+                            />
                             <div className="col-span-3">
                                 <FeeExamples
                                     base={statePricing.baseDeliveryFee ?? settings.baseDeliveryFee}
@@ -666,6 +699,12 @@ export default function DeliverySurgeSettings() {
                                 value={cityOverride.perKmDeliveryFee}
                                 hint={`Global ₹${settings.perKmDeliveryFee ?? 0}`}
                                 onChange={(v) => setCityOverride({ ...cityOverride, perKmDeliveryFee: v })}
+                            />
+                            <OptNum
+                                label="Free delivery above (₹)"
+                                value={cityOverride.freeDeliveryAbove}
+                                hint={settings.freeDeliveryAbove ? `Global ₹${settings.freeDeliveryAbove} · 0 = none in this city` : 'Global: off · 0 = none in this city'}
+                                onChange={(v) => setCityOverride({ ...cityOverride, freeDeliveryAbove: v })}
                             />
                             <div className="col-span-3">
                                 <FeeExamples

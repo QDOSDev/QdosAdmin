@@ -440,7 +440,20 @@ export default function AdvertisementList() {
                                         {ad.coupon ? (
                                             <>
                                                 <span className="px-2 py-1 rounded-md text-xs font-medium bg-yellow-50 text-yellow-800">{couponLabel(ad.coupon)}</span>
-                                                {ad.couponUsable === false && <div className="text-xs text-red-500 mt-1">Offer ended — hidden in app</div>}
+                                                {ad.couponUsable === false && (
+                                                    <div className="text-xs text-red-500 mt-1 whitespace-normal">
+                                                        {ad.couponHiddenReason === 'WALLET' ? (
+                                                            <>
+                                                                Promo wallet too low — hidden in app.{' '}
+                                                                <a href="/qdos/wallet" className="underline">
+                                                                    Top up
+                                                                </a>
+                                                            </>
+                                                        ) : (
+                                                            'Offer ended — hidden in app'
+                                                        )}
+                                                    </div>
+                                                )}
                                             </>
                                         ) : (
                                             ad.linkUrl || <span className="text-gray-400">—</span>
