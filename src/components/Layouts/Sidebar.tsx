@@ -72,7 +72,7 @@ const ADMIN_MENU: { title: string; Icon: any; items: MenuItem[] }[] = [
         items: [
             { to: '/qdos/riders', label: 'Riders', Icon: Managesite },
             { to: '/qdos/rider-plans', label: 'Rider Plans', Icon: Timeprocessing },
-            { to: '/qdos/payouts', label: 'Rider Payouts', Icon: Reports },
+            { to: '/qdos/payouts', label: 'Payouts', Icon: Reports },
         ],
     },
     {

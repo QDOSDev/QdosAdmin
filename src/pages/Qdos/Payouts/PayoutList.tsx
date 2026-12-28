@@ -3,9 +3,27 @@ import { message } from 'antd';
 import Swal from 'sweetalert2';
 import { Modal, ModalContent, ModalHeader, ModalBody, useDisclosure } from '@nextui-org/react';
 import Tableempty from '../../Tableempty';
-import { getPayouts, completePayout, rejectPayout } from '../../../services/qdosApi';
+import { getPartyPayouts, completePartyPayout, rejectPartyPayout, PayoutPartyType } from '../../../services/qdosApi';
 
-const STATUS_OPTIONS = ['PENDING', 'COMPLETED', 'REJECTED'];
+// One page for every payout: riders, restaurants and shops all request a
+// withdrawal from their app; admin does the bank transfer by hand, then marks
+// it Paid (with the UTR) or Rejects it (money goes back to their balance).
+// Stored statuses: PENDING = "In process", COMPLETED = "Paid", REJECTED.
+
+const PARTIES: { key: PayoutPartyType; label: string }[] = [
+    { key: 'rider', label: 'Riders' },
+    { key: 'restaurant', label: 'Restaurants' },
+    { key: 'shop', label: 'Shops' },
+];
+
+const STATUS_TABS: { key: string; label: string; countKey?: 'inProcess' | 'paid' | 'rejected' }[] = [
+    { key: 'PENDING', label: 'In process', countKey: 'inProcess' },
+    { key: 'COMPLETED', label: 'Paid', countKey: 'paid' },
+    { key: 'REJECTED', label: 'Rejected', countKey: 'rejected' },
+    { key: '', label: 'All' },
+];
+
+const STATUS_LABEL: Record<string, string> = { PENDING: 'In process', COMPLETED: 'Paid', REJECTED: 'Rejected' };
 
 const statusColor = (status: string) => {
     if (status === 'COMPLETED') return 'bg-green-100 text-green-700';
@@ -13,25 +31,39 @@ const statusColor = (status: string) => {
     return 'bg-yellow-100 text-yellow-700';
 };
 
+type Counts = Record<'inProcess' | 'paid' | 'rejected', { count: number; amount: number }>;
+
+// who requested it — the populated field differs per party
+const partyOf = (type: PayoutPartyType, p: any) => {
+    if (type === 'rider') return { name: p.riderId?.name, phone: p.riderId?.phone };
+    if (type === 'restaurant') return { name: p.restaurantId?.restaurantName, phone: p.restaurantId?.phone, owner: p.restaurantId?.ownerName };
+    return { name: p.shopId?.shopName, phone: p.shopId?.phone, owner: p.shopId?.ownerName };
+};
+
+const inr = (n: number) => `₹${Math.round((Number(n) || 0) * 100) / 100}`;
+
 export default function PayoutList() {
+    const [party, setParty] = useState<PayoutPartyType>('rider');
+    const [statusFilter, setStatusFilter] = useState('PENDING');
     const [list, setList] = useState<any[]>([]);
+    const [counts, setCounts] = useState<Counts | null>(null);
     const [loading, setLoading] = useState(true);
     const [currentPage, setCurrentPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
-    const [totalPayouts, setTotalPayouts] = useState(0);
-    const [statusFilter, setStatusFilter] = useState('PENDING');
 
     const detailModal = useDisclosure();
     const [activePayout, setActivePayout] = useState<any>(null);
 
+    const partyLabel = PARTIES.find((x) => x.key === party)!.label.replace(/s$/, '').toLowerCase();
+
     const fetchList = async (page = 1) => {
         setLoading(true);
         try {
-            const res = await getPayouts({ status: (statusFilter as any) || undefined, page, limit: 10 });
+            const res = await getPartyPayouts(party, { status: statusFilter || undefined, page, limit: 10 });
             setList(res?.payouts || []);
+            setCounts(res?.counts || null);
             setCurrentPage(res?.currentPage || page);
             setTotalPages(res?.totalPages || 1);
-            setTotalPayouts(res?.totalPayouts || 0);
         } catch (error: any) {
             message.error(error?.response?.data?.message || 'Failed to fetch payouts.');
         }
@@ -41,7 +73,7 @@ export default function PayoutList() {
     useEffect(() => {
         fetchList(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [statusFilter]);
+    }, [party, statusFilter]);
 
     const openDetail = (payout: any) => {
         setActivePayout(payout);
@@ -49,9 +81,10 @@ export default function PayoutList() {
     };
 
     const handleComplete = (payout: any) => {
+        const who = partyOf(party, payout).name || partyLabel;
         Swal.fire({
-            title: `Mark ₹${payout.amount} to ${payout.riderId?.name || 'rider'} as paid?`,
-            text: "Enter the bank transfer's UTR/reference number after you've actually sent the money.",
+            title: `Mark ${inr(payout.amount)} to ${who} as paid?`,
+            text: "Do this only after you've actually sent the money. Enter the bank transfer's UTR/reference number.",
             icon: 'question',
             input: 'text',
             inputLabel: 'Transfer reference (UTR)',
@@ -63,8 +96,8 @@ export default function PayoutList() {
         }).then(async (result) => {
             if (!result.isConfirmed) return;
             try {
-                await completePayout(payout._id, result.value);
-                message.success('Payout marked as completed.');
+                await completePartyPayout(party, payout._id, result.value);
+                message.success('Payout marked as paid.');
                 fetchList(currentPage);
             } catch (error: any) {
                 message.error(error?.response?.data?.message || 'Failed to complete payout.');
@@ -73,12 +106,13 @@ export default function PayoutList() {
     };
 
     const handleReject = (payout: any) => {
+        const who = partyOf(party, payout).name || partyLabel;
         Swal.fire({
-            title: `Reject payout request for ${payout.riderId?.name || 'rider'}?`,
-            text: `₹${payout.amount} will be refunded back to their available earnings.`,
+            title: `Reject payout request from ${who}?`,
+            text: `${inr(payout.amount)} goes back to their available balance.`,
             icon: 'warning',
             input: 'text',
-            inputLabel: 'Reason',
+            inputLabel: 'Reason (shown to them)',
             inputValidator: (value) => (!value ? 'A reason is required' : undefined),
             showCancelButton: true,
             confirmButtonColor: '#d33',
@@ -87,7 +121,7 @@ export default function PayoutList() {
         }).then(async (result) => {
             if (!result.isConfirmed) return;
             try {
-                await rejectPayout(payout._id, result.value);
+                await rejectPartyPayout(party, payout._id, result.value);
                 message.success('Payout rejected.');
                 fetchList(currentPage);
             } catch (error: any) {
@@ -96,31 +130,71 @@ export default function PayoutList() {
         });
     };
 
+    const bank = (b: any) => {
+        if (!b) return '-';
+        if (b.accountNumber) return `${b.bankName || 'Bank'} •••• ${String(b.accountNumber).slice(-4)}`;
+        return b.upiId ? `UPI: ${b.upiId}` : '-';
+    };
+
     return (
         <div className="panel">
             <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold">Rider Payouts</h2>
+                <h2 className="text-lg font-semibold">Payouts</h2>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 mb-4">
-                <select className="border border-gray-300 rounded-md px-3 py-2" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                    <option value="">All statuses</option>
-                    {STATUS_OPTIONS.map((s) => (
-                        <option key={s} value={s}>
-                            {s}
-                        </option>
-                    ))}
-                </select>
-                <span className="text-sm text-gray-500">{totalPayouts} total</span>
+            {/* who */}
+            <div className="flex gap-2 mb-3">
+                {PARTIES.map((p) => (
+                    <button
+                        key={p.key}
+                        className={`px-4 py-2 rounded-md text-sm font-medium border ${party === p.key ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-300'}`}
+                        onClick={() => {
+                            setParty(p.key);
+                            setStatusFilter('PENDING');
+                        }}
+                    >
+                        {p.label}
+                    </button>
+                ))}
             </div>
+
+            {/* status */}
+            <div className="flex flex-wrap gap-2 mb-4 border-b">
+                {STATUS_TABS.map((t) => {
+                    const c = t.countKey && counts ? counts[t.countKey] : null;
+                    const active = statusFilter === t.key;
+                    return (
+                        <button
+                            key={t.key || 'all'}
+                            className={`px-3 py-2 text-sm -mb-px border-b-2 ${active ? 'border-orange-500 text-orange-600 font-semibold' : 'border-transparent text-gray-500'}`}
+                            onClick={() => setStatusFilter(t.key)}
+                        >
+                            {t.label}
+                            {c && (
+                                <span className="ml-1 text-xs text-gray-400">
+                                    ({c.count}
+                                    {c.count ? ` · ${inr(c.amount)}` : ''})
+                                </span>
+                            )}
+                        </button>
+                    );
+                })}
+            </div>
+
+            {statusFilter === 'PENDING' && (counts?.inProcess.count || 0) > 0 && (
+                <div className="mb-4 rounded-md border border-yellow-200 bg-yellow-50 p-3 text-sm text-yellow-800">
+                    {counts!.inProcess.count} request{counts!.inProcess.count === 1 ? '' : 's'} waiting for your bank transfer ({inr(counts!.inProcess.amount)}). The {partyLabel} sees these as
+                    “In process” — send the money, then click <b>Mark Paid</b> with the UTR.
+                </div>
+            )}
 
             <div className="table-wrapper overflow-x-auto">
                 <table className="data-table w-full">
                     <thead>
                         <tr className="border-b bg-gray-50">
-                            <th className="px-4 py-3 text-left">Rider</th>
+                            <th className="px-4 py-3 text-left">{PARTIES.find((x) => x.key === party)!.label.replace(/s$/, '')}</th>
                             <th className="px-4 py-3 text-left">Amount</th>
-                            <th className="px-4 py-3 text-left">Bank</th>
+                            <th className="px-4 py-3 text-left">Pay to</th>
                             <th className="px-4 py-3 text-left">Status</th>
                             <th className="px-4 py-3 text-left">Requested</th>
                             <th className="px-4 py-3 text-left">Actions</th>
@@ -138,42 +212,44 @@ export default function PayoutList() {
                         ) : list.length === 0 ? (
                             <Tableempty length={6} />
                         ) : (
-                            list.map((p: any) => (
-                                <tr key={p._id} className="border-b last:border-b-0 hover:shadow-sm">
-                                    <td className="px-4 py-3 font-medium">
-                                        {p.riderId?.name || '-'}
-                                        <div className="text-xs text-gray-400">{p.riderId?.phone}</div>
-                                    </td>
-                                    <td className="px-4 py-3">₹{p.amount}</td>
-                                    <td className="px-4 py-3">
-                                        {p.bankDetailsSnapshot?.bankName || '-'}
-                                        <div className="text-xs text-gray-400">
-                                            {p.bankDetailsSnapshot?.accountNumber ? `•••• ${String(p.bankDetailsSnapshot.accountNumber).slice(-4)}` : ''}
-                                        </div>
-                                    </td>
-                                    <td className="px-4 py-3">
-                                        <span className={`px-2 py-1 rounded-md text-xs font-medium ${statusColor(p.status)}`}>{p.status}</span>
-                                    </td>
-                                    <td className="px-4 py-3">{p.createdAt ? new Date(p.createdAt).toLocaleString() : '-'}</td>
-                                    <td className="px-4 py-3">
-                                        <div className="flex gap-3">
-                                            <button className="text-xs underline text-blue-600" onClick={() => openDetail(p)}>
-                                                View
-                                            </button>
-                                            {p.status === 'PENDING' && (
-                                                <>
-                                                    <button className="text-xs underline text-green-600" onClick={() => handleComplete(p)}>
-                                                        Mark Paid
-                                                    </button>
-                                                    <button className="text-xs underline text-red-600" onClick={() => handleReject(p)}>
-                                                        Reject
-                                                    </button>
-                                                </>
-                                            )}
-                                        </div>
-                                    </td>
-                                </tr>
-                            ))
+                            list.map((p: any) => {
+                                const who = partyOf(party, p);
+                                return (
+                                    <tr key={p._id} className="border-b last:border-b-0 hover:shadow-sm">
+                                        <td className="px-4 py-3 font-medium">
+                                            {who.name || '-'}
+                                            <div className="text-xs text-gray-400">{[who.owner, who.phone].filter(Boolean).join(' · ')}</div>
+                                        </td>
+                                        <td className="px-4 py-3">{inr(p.amount)}</td>
+                                        <td className="px-4 py-3">{bank(p.bankDetailsSnapshot)}</td>
+                                        <td className="px-4 py-3">
+                                            <span className={`px-2 py-1 rounded-md text-xs font-medium ${statusColor(p.status)}`}>{p.statusLabel || STATUS_LABEL[p.status] || p.status}</span>
+                                            {p.status === 'COMPLETED' && p.referenceId && <div className="text-xs text-gray-400 mt-1">UTR {p.referenceId}</div>}
+                                        </td>
+                                        <td className="px-4 py-3">
+                                            {p.createdAt ? new Date(p.createdAt).toLocaleString() : '-'}
+                                            {p.processedAt && <div className="text-xs text-gray-400">Done {new Date(p.processedAt).toLocaleString()}</div>}
+                                        </td>
+                                        <td className="px-4 py-3">
+                                            <div className="flex gap-3">
+                                                <button className="text-xs underline text-blue-600" onClick={() => openDetail(p)}>
+                                                    View
+                                                </button>
+                                                {p.status === 'PENDING' && (
+                                                    <>
+                                                        <button className="text-xs underline text-green-600" onClick={() => handleComplete(p)}>
+                                                            Mark Paid
+                                                        </button>
+                                                        <button className="text-xs underline text-red-600" onClick={() => handleReject(p)}>
+                                                            Reject
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </td>
+                                    </tr>
+                                );
+                            })
                         )}
                     </tbody>
                 </table>
@@ -202,17 +278,19 @@ export default function PayoutList() {
                                 <ModalBody>
                                     <div className="grid gap-3 pb-4 text-sm">
                                         <div className="flex justify-between">
-                                            <span className="font-medium">₹{activePayout.amount}</span>
-                                            <span className={`px-2 py-1 rounded-md text-xs font-medium ${statusColor(activePayout.status)}`}>{activePayout.status}</span>
+                                            <span className="font-medium">{inr(activePayout.amount)}</span>
+                                            <span className={`px-2 py-1 rounded-md text-xs font-medium ${statusColor(activePayout.status)}`}>
+                                                {activePayout.statusLabel || STATUS_LABEL[activePayout.status]}
+                                            </span>
                                         </div>
                                         <div className="grid grid-cols-2 gap-2 border-t pt-2">
                                             <div>
-                                                <div className="text-gray-500">Rider</div>
-                                                <div>{activePayout.riderId?.name || '-'}</div>
+                                                <div className="text-gray-500">{PARTIES.find((x) => x.key === party)!.label.replace(/s$/, '')}</div>
+                                                <div>{partyOf(party, activePayout).name || '-'}</div>
                                             </div>
                                             <div>
                                                 <div className="text-gray-500">Phone</div>
-                                                <div>{activePayout.riderId?.phone || '-'}</div>
+                                                <div>{partyOf(party, activePayout).phone || '-'}</div>
                                             </div>
                                             <div>
                                                 <div className="text-gray-500">Account Holder</div>
@@ -237,12 +315,10 @@ export default function PayoutList() {
                                                 </div>
                                             )}
                                         </div>
-                                        <div className="text-xs text-gray-400">
-                                            Bank details shown above are frozen from when this payout was requested — they won't reflect any changes the rider has made since.
-                                        </div>
+                                        <div className="text-xs text-gray-400">Bank details are frozen from when this payout was requested — later changes don't affect it.</div>
                                         {activePayout.status === 'COMPLETED' && (
                                             <div className="border-t pt-2">
-                                                <div className="text-gray-500">Reference</div>
+                                                <div className="text-gray-500">Reference (UTR)</div>
                                                 <div>{activePayout.referenceId}</div>
                                             </div>
                                         )}

@@ -196,6 +196,26 @@ export const completePayout = (payoutId: string, referenceId: string) => apiClie
 
 export const rejectPayout = (payoutId: string, reason: string) => apiClient.patch(`/admin/payouts/${payoutId}/reject`, { reason }).then((r) => r.data);
 
+// ---- Restaurant & shop payouts (same manual flow as riders) ----
+// status filter: PENDING ("In process") / COMPLETED ("Paid") / REJECTED.
+// Every list returns counts: { inProcess, paid, rejected } each { count, amount }.
+export type PayoutPartyType = 'rider' | 'restaurant' | 'shop';
+
+const PAYOUT_BASE: Record<PayoutPartyType, string> = {
+    rider: '/admin/payouts',
+    restaurant: '/admin/payouts/restaurants',
+    shop: '/admin/payouts/shops',
+};
+
+export const getPartyPayouts = (type: PayoutPartyType, params: { status?: string; page?: number; limit?: number } = {}) =>
+    apiClient.get(PAYOUT_BASE[type], { params }).then((r) => r.data);
+
+export const completePartyPayout = (type: PayoutPartyType, payoutId: string, referenceId: string) =>
+    apiClient.patch(`${PAYOUT_BASE[type]}/${payoutId}/complete`, { referenceId }).then((r) => r.data);
+
+export const rejectPartyPayout = (type: PayoutPartyType, payoutId: string, reason: string) =>
+    apiClient.patch(`${PAYOUT_BASE[type]}/${payoutId}/reject`, { reason }).then((r) => r.data);
+
 // ---- States & Cities ----
 // Cities are geolocated service zones (center point + radius), not just
 // labels — a ride's pickup point is matched against them both to pick which
