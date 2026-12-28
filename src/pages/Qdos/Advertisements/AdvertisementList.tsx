@@ -25,6 +25,8 @@ export const PLACEMENT_LABELS: Record<BannerPlacement, string> = {
     GROCERY: 'Groceries',
     RIDES: 'Rides',
     SERVICES: 'Services',
+    FOOD_CART: 'Food cart (promo card)',
+    GROCERY_CART: 'Grocery cart (promo card)',
 };
 
 const TYPE_INFO: Record<AdvertisementType, { label: string; one: string; help: string }> = {
@@ -32,13 +34,21 @@ const TYPE_INFO: Record<AdvertisementType, { label: string; one: string; help: s
     AD: { label: 'Ads', one: 'Ad', help: "Your own ads, shown as a row of cards further down each screen (the home screen's ads section). A card-shaped image fits best (about 3:2)." },
 };
 
+// the cart promo cards (inside the food / grocery cart)
+const isCartPlacement = (p: BannerPlacement) => p === 'FOOD_CART' || p === 'GROCERY_CART';
+
+// coupons that make sense on a screen: food cart → food coupons, grocery
+// cart → grocery coupons, every other screen → food and ride coupons
+const couponsFor = (placement: BannerPlacement, all: AdvertisementCoupon[]) =>
+    all.filter((c) => (placement === 'FOOD_CART' ? c.appliesTo === 'ORDER' : placement === 'GROCERY_CART' ? c.appliesTo === 'GROCERY' : c.appliesTo === 'ORDER' || c.appliesTo === 'RIDE'));
+
 const toDateInput = (d?: string | null) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 
-const COUPON_KIND: Record<AdvertisementCoupon['appliesTo'], string> = { ORDER: 'Food', RIDE: 'Ride' };
+const COUPON_KIND: Record<AdvertisementCoupon['appliesTo'], string> = { ORDER: 'Food', RIDE: 'Ride', GROCERY: 'Grocery' };
 
 // "FLAT150 · Food · ₹150 off"
 const couponLabel = (c: AdvertisementCoupon) =>
-    `${c.code} · ${COUPON_KIND[c.appliesTo] || c.appliesTo} · ${c.discountType === 'PERCENTAGE' ? `${c.discountValue}% off` : `₹${c.discountValue} off`}`;
+    `${c.code} · ${COUPON_KIND[c.appliesTo] || c.appliesTo} · ${c.discountType === 'PERCENTAGE' ? `${c.discountValue}% off` : c.discountType === 'FREE_DELIVERY' ? 'Free delivery' : `₹${c.discountValue} off`}`;
 
 interface BannerForm {
     type: AdvertisementType;
@@ -120,9 +130,9 @@ export default function AdvertisementList() {
     }, [tab, kind]);
 
     useEffect(() => {
-        // offers a banner can link to — only Food and Ride coupons have an app screen to open
+        // offers a banner can link to — which ones fit depends on the screen (couponsFor)
         getCoupons({ status: 'active', limit: 500 })
-            .then((res) => setCoupons((res?.coupons || []).filter((c: AdvertisementCoupon) => c.appliesTo === 'ORDER' || c.appliesTo === 'RIDE')))
+            .then((res) => setCoupons((res?.coupons || []).filter((c: AdvertisementCoupon) => ['ORDER', 'RIDE', 'GROCERY'].includes(c.appliesTo))))
             .catch(() => {
                 // non-critical -- the dropdown just only offers "No offer"
             });
@@ -312,15 +322,17 @@ export default function AdvertisementList() {
                     {editingAd?.coupon && !coupons.some((c) => c._id === editingAd.coupon!._id) && (
                         <option value={editingAd.coupon._id}>{couponLabel(editingAd.coupon)} (ended)</option>
                     )}
-                    {coupons.map((c) => (
+                    {couponsFor(form.placement, coupons).map((c) => (
                         <option key={c._id} value={c._id}>
                             {couponLabel(c)}
                         </option>
                     ))}
                 </select>
                 <p className="text-xs text-gray-400 mt-1">
-                    Tapping opens the offer: a Food coupon shows the restaurants it works at, a Ride coupon opens ride booking with the code applied. The app stops showing this
-                    once the coupon expires, is paused or is used up.
+                    {isCartPlacement(form.placement)
+                        ? `Cart promo card: tapping it applies this coupon in the ${form.placement === 'FOOD_CART' ? 'food' : 'grocery'} cart. Leave "No offer" for an image-only card. `
+                        : 'Tapping opens the offer: a Food coupon shows the restaurants it works at, a Ride coupon opens ride booking with the code applied. '}
+                    The app stops showing this once the coupon expires, is paused or is used up.
                 </p>
             </div>
         </>

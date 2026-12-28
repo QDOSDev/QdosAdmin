@@ -404,7 +404,8 @@ export const getChatMessages = (refType: 'Order' | 'Ride', refId: string) =>
 
 // ---- Banners & Ads (per user-app screen: BANNER = top carousel, AD = the ads row) ----
 
-export const BANNER_PLACEMENTS = ['HOME', 'FOOD', 'GROCERY', 'RIDES', 'SERVICES'] as const;
+// FOOD_CART / GROCERY_CART = the promo card inside the food / grocery cart
+export const BANNER_PLACEMENTS = ['HOME', 'FOOD', 'GROCERY', 'RIDES', 'SERVICES', 'FOOD_CART', 'GROCERY_CART'] as const;
 export type BannerPlacement = (typeof BANNER_PLACEMENTS)[number];
 export type AdvertisementType = 'BANNER' | 'AD';
 
@@ -433,8 +434,8 @@ export interface Advertisement {
 export interface AdvertisementCoupon {
     _id: string;
     code: string;
-    appliesTo: 'ORDER' | 'RIDE';
-    discountType: 'PERCENTAGE' | 'FIXED';
+    appliesTo: 'ORDER' | 'RIDE' | 'GROCERY';
+    discountType: 'PERCENTAGE' | 'FIXED' | 'FREE_DELIVERY';
     discountValue: number;
     validUntil?: string;
 }
