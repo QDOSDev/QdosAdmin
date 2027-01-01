@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import Swal from 'sweetalert2';
 import { Modal, ModalContent, ModalHeader, ModalBody, useDisclosure } from '@nextui-org/react';
@@ -56,15 +56,23 @@ export default function PayoutList() {
 
     const partyLabel = PARTIES.find((x) => x.key === party)!.label.replace(/s$/, '').toLowerCase();
 
+    // switching tabs quickly can let an older request finish last — only the
+    // newest request may update the table, so a tab never shows another tab's rows
+    const requestSeq = useRef(0);
+
     const fetchList = async (page = 1) => {
+        const seq = ++requestSeq.current;
         setLoading(true);
+        setList([]);
         try {
             const res = await getPartyPayouts(party, { status: statusFilter || undefined, page, limit: 10 });
+            if (seq !== requestSeq.current) return;
             setList(res?.payouts || []);
             setCounts(res?.counts || null);
             setCurrentPage(res?.currentPage || page);
             setTotalPages(res?.totalPages || 1);
         } catch (error: any) {
+            if (seq !== requestSeq.current) return;
             message.error(error?.response?.data?.message || 'Failed to fetch payouts.');
         }
         setLoading(false);
