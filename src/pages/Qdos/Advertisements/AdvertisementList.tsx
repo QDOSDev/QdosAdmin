@@ -14,10 +14,31 @@ import {
     AdvertisementType,
     BANNER_PLACEMENTS,
     BannerPlacement,
+    AdMediaType,
 } from '../../../services/qdosApi';
 
 const MAX_FILES = 10;
-const MAX_FILE_SIZE = 5 * 1024 * 1024;
+const MB = 1024 * 1024;
+
+// what a banner can be — same types and size caps as the backend
+const MEDIA_RULES: Record<AdMediaType, { label: string; maxBytes: number }> = {
+    IMAGE: { label: 'Picture', maxBytes: 5 * MB },
+    GIF: { label: 'GIF', maxBytes: 15 * MB },
+    VIDEO: { label: 'Video', maxBytes: 30 * MB },
+};
+const ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime';
+const mediaTypeOfFile = (type: string): AdMediaType | null => {
+    if (type === 'image/gif') return 'GIF';
+    if (['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(type)) return 'IMAGE';
+    if (['video/mp4', 'video/webm', 'video/quicktime'].includes(type)) return 'VIDEO';
+    return null;
+};
+
+// a picture/GIF as <img>, a video muted and looping like the app plays it
+function MediaView({ url, mediaType, className }: { url?: string; mediaType?: AdMediaType; className: string }) {
+    if (!url) return null;
+    return mediaType === 'VIDEO' ? <video src={url} className={className} autoPlay muted loop playsInline /> : <img src={url} alt="" className={className} />;
+}
 
 export const PLACEMENT_LABELS: Record<BannerPlacement, string> = {
     HOME: 'Home',
@@ -78,10 +99,10 @@ const emptyForm = (type: AdvertisementType = 'BANNER', placement: BannerPlacemen
 
 // roughly how the app draws it: the image, with the optional text + button
 // over it — full width for a banner, a smaller card for an ad
-function BannerPreview({ imageUrl, form }: { imageUrl?: string; form: BannerForm }) {
+function BannerPreview({ imageUrl, mediaType, form }: { imageUrl?: string; mediaType?: AdMediaType; form: BannerForm }) {
     return (
         <div className={`relative rounded-xl overflow-hidden border border-gray-200 bg-gray-100 ${form.type === 'AD' ? 'w-56 h-36' : 'w-full h-36'}`} data-testid="banner-preview">
-            {imageUrl && <img src={imageUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />}
+            <MediaView url={imageUrl} mediaType={mediaType} className="absolute inset-0 w-full h-full object-cover" />
             {(form.title || form.subtitle || form.ctaText) && (
                 <div className="absolute inset-0 bg-gradient-to-r from-black/55 to-transparent p-4 flex flex-col justify-center gap-1">
                     {form.title && <div className={`text-white font-bold leading-tight ${form.type === 'AD' ? 'text-sm' : 'text-lg max-w-[60%]'}`}>{form.title}</div>}
@@ -104,6 +125,7 @@ export default function AdvertisementList() {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [files, setFiles] = useState<File[]>([]);
     const [filePreview, setFilePreview] = useState<string | undefined>();
+    const [filePreviewType, setFilePreviewType] = useState<AdMediaType | undefined>();
     const [uploading, setUploading] = useState(false);
 
     const editModal = useDisclosure();
@@ -152,6 +174,7 @@ export default function AdvertisementList() {
         setEditingAd(null);
         setFiles([]);
         setFilePreview(undefined);
+        setFilePreviewType(undefined);
         uploadModal.onOpen();
     };
 
@@ -161,19 +184,20 @@ export default function AdvertisementList() {
         if (picked.length === 0) return;
 
         // mirror the backend's multer limits so the admin gets a clear message up front
-        if (picked.length > MAX_FILES) return message.error(`You can upload at most ${MAX_FILES} images at once.`);
-        const invalid = picked.filter((f) => !f.type.startsWith('image/'));
-        if (invalid.length > 0) return message.error(`Not an image: ${invalid.map((f) => f.name).join(', ')}`);
-        const tooLarge = picked.filter((f) => f.size > MAX_FILE_SIZE);
-        if (tooLarge.length > 0) return message.error(`Each image must be 5MB or smaller. Too large: ${tooLarge.map((f) => f.name).join(', ')}`);
+        if (picked.length > MAX_FILES) return message.error(`You can upload at most ${MAX_FILES} files at once.`);
+        const invalid = picked.filter((f) => !mediaTypeOfFile(f.type));
+        if (invalid.length > 0) return message.error(`Use JPG, PNG, WEBP, GIF, MP4, WEBM or MOV. Not allowed: ${invalid.map((f) => f.name).join(', ')}`);
+        const tooLarge = picked.filter((f) => f.size > MEDIA_RULES[mediaTypeOfFile(f.type)!].maxBytes);
+        if (tooLarge.length > 0) return message.error(`Too large (pictures 5MB, GIFs 15MB, videos 30MB): ${tooLarge.map((f) => f.name).join(', ')}`);
 
         setFiles(picked);
         setFilePreview(URL.createObjectURL(picked[0]));
+        setFilePreviewType(mediaTypeOfFile(picked[0].type) || undefined);
     };
 
     const handleUpload = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (files.length === 0) return message.error('Choose at least one image.');
+        if (files.length === 0) return message.error('Choose at least one picture, GIF or video.');
         setUploading(true);
         try {
             const res = await uploadAdvertisements(
@@ -432,7 +456,12 @@ export default function AdvertisementList() {
                             list.map((ad) => (
                                 <tr key={ad._id} className="border-b last:border-b-0 hover:shadow-sm" data-testid={`banner-row-${ad._id}`}>
                                     <td className="px-4 py-3">
-                                        <img src={ad.image.url} alt={ad.title || 'Banner'} className="h-12 w-20 object-cover rounded-md border border-gray-200" />
+                                        <div className="relative w-fit">
+                                            <MediaView url={ad.image.url} mediaType={ad.image.mediaType} className="h-12 w-20 object-cover rounded-md border border-gray-200" />
+                                            {ad.image.mediaType && ad.image.mediaType !== 'IMAGE' && (
+                                                <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] text-white">{ad.image.mediaType === 'VIDEO' ? '▶ Video' : 'GIF'}</span>
+                                            )}
+                                        </div>
                                     </td>
                                     <td className="px-4 py-3">
                                         <span className="px-2 py-1 rounded-md text-xs font-medium bg-blue-50 text-blue-700">{PLACEMENT_LABELS[ad.placement || 'HOME']}</span>
@@ -514,26 +543,29 @@ export default function AdvertisementList() {
                                     {placementSelect}
                                     <div className="input-field col-span-2">
                                         <label>
-                                            Images <span className="text-red-500">*</span>{' '}
+                                            Picture, GIF or video <span className="text-red-500">*</span>{' '}
                                             <span className="text-gray-400 font-normal">
-                                                (up to {MAX_FILES}, 5MB each — {form.type === 'AD' ? 'a card image, about 3:2' : 'a wide image, about 3:1'}, fits best)
+                                                (up to {MAX_FILES} files — {form.type === 'AD' ? 'about 3:2' : 'wide, about 3:1'} fits best)
                                             </span>
                                         </label>
-                                        <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleFilesSelected} data-testid="banner-files" />
+                                        <p className="text-xs text-gray-400 mb-1">JPG / PNG / WEBP up to 5MB · GIF up to 15MB · MP4 / WEBM / MOV up to 30MB (keep videos short, 5–15 sec; they play muted and on loop).</p>
+                                        <input ref={fileInputRef} type="file" accept={ACCEPT} multiple className="hidden" onChange={handleFilesSelected} data-testid="banner-files" />
                                         <button
                                             type="button"
                                             className="w-fit whitespace-nowrap px-4 py-2 border border-gray-300 rounded-md text-sm hover:bg-gray-50"
                                             onClick={() => fileInputRef.current?.click()}
                                         >
-                                            {files.length ? `${files.length} image(s) chosen — change` : 'Choose images'}
+                                            {files.length
+                                                ? `${files.length} file(s) chosen (${files.map((f) => MEDIA_RULES[mediaTypeOfFile(f.type)!].label).join(', ')}) — change`
+                                                : 'Choose files'}
                                         </button>
                                     </div>
                                     {textFields}
                                     {files.length > 1 && (
-                                        <p className="col-span-2 text-xs text-gray-500">The text above is applied to every image in this upload; you can edit each banner afterwards.</p>
+                                        <p className="col-span-2 text-xs text-gray-500">The text above is applied to every file in this upload; you can edit each banner afterwards.</p>
                                     )}
                                     <div className="col-span-2">
-                                        <BannerPreview imageUrl={filePreview} form={form} />
+                                        <BannerPreview imageUrl={filePreview} mediaType={filePreviewType} form={form} />
                                     </div>
                                     <div className="col-span-2 flex justify-start gap-2 mt-2">
                                         <button type="button" className="Close-btn" onClick={onClose}>
@@ -558,7 +590,7 @@ export default function AdvertisementList() {
                             <ModalBody>
                                 <form className="grid grid-cols-2 gap-4 pb-4" onSubmit={handleSaveEdit}>
                                     <div className="col-span-2">
-                                        <BannerPreview imageUrl={editingAd?.image.url} form={form} />
+                                        <BannerPreview imageUrl={editingAd?.image.url} mediaType={editingAd?.image.mediaType} form={form} />
                                     </div>
                                     {placementSelect}
                                     {textFields}

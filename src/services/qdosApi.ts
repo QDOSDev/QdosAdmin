@@ -411,7 +411,7 @@ export type AdvertisementType = 'BANNER' | 'AD';
 
 export interface Advertisement {
     _id: string;
-    image: { url: string; public_id: string };
+    image: { url: string; public_id: string; mediaType?: AdMediaType; thumbnailUrl?: string | null; durationSeconds?: number | null };
     type: AdvertisementType;
     placement: BannerPlacement;
     title?: string;
@@ -443,6 +443,9 @@ export interface AdvertisementCoupon {
 export type BannerText = Partial<Pick<Advertisement, 'title' | 'subtitle' | 'ctaText' | 'linkUrl'>> & { coupon?: string };
 
 // multiple files in one request — each becomes its own banner/ad on that screen
+// a banner can be a picture, an animated GIF or a short video
+export type AdMediaType = 'IMAGE' | 'GIF' | 'VIDEO';
+
 export const uploadAdvertisements = (files: File[], placement: BannerPlacement = 'HOME', text: BannerText = {}, type: AdvertisementType = 'BANNER') => {
     const form = new FormData();
     files.forEach((file) => form.append('images', file));
